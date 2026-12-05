@@ -31,6 +31,7 @@ void hw_pcm_set_rate(unsigned rate);                        /* 44100 (default) o
 void hw_pcm_release(void);
 int hw_battery_percent(void);         /* 0..100, or -1 if unknown */
 int hw_battery_charging(void);        /* 1 = the charger is plugged in */
+int hw_usb_pc_connected(void);        /* 1 = a PC has set the USB port up as a device (the top bar's USB sign) */
 int hw_backlight_value(int percent);  /* 0..100 % -> the backlight level 23..255 */
 int hw_battery_from_adc(int b);       /* the battery reading (1 byte) -> 0..100 %, -1 if b < 0 */
 int hw_battery_raw(void);             /* the battery reading itself (the power driver's "battery="), -1 if none */
@@ -42,6 +43,7 @@ extern const char *hw_backlight_file;   /* /sys/class/backlight/r36s-avp/brightn
 extern const char *hw_backlight_glob;   /* /sys/class/backlight/ * : any other one, scaled to its max_brightness */
 extern const char *hw_avp_check_glob;   /* the kernel's AVP check (nzeus-ram): none = r36s-avp is the only way */
 extern const char *hw_capacity_file;    /* /sys/class/power_supply/battery/capacity (0..100) */
+extern const char *hw_udc_dir;          /* /sys/class/udc (each entry's "state" says "configured" while a PC is connected) */
 extern const char *hw_charger_file;     /* /sys/class/power_supply/charger/online (1 = plugged in) */
 extern const char *hw_levels_file;      /* .../188184d0.power/stock_levels ("ref=.. battery=.. charger=..") */
 extern const char *hw_power_driver;     /* the power driver's "driver" link: there = power-off works */
@@ -73,6 +75,23 @@ int  hw_can_sleep(void);             /* driver, Power wake IRQ and writable s2id
 int  hw_sleep(void);
 int  hw_power_off(void);
 
+/* Turbo mode (docs/CONSOLE-CONF.md, "Turbo mode"): the Deck only talks to the console's own tool
+ * (console.conf turbo_tool, default nzeus-turbo) and reads what it writes to /run/nzeus/mode.conf.
+ * A console without Turbo says turbo = no in console.conf: everything here then answers "not here". */
+extern const char *hw_turbo_tool;        /* the port's tool ("" = no Turbo here) */
+extern const char *hw_turbo_mode_file;   /* /run/nzeus/mode.conf: mode = normal|turbo */
+extern const char *hw_turbo_reverted_file; /* /run/nzeus/reverted: the last boot fell back from Turbo */
+int  hw_turbo_supported(void);       /* console.conf says turbo = yes, the tool is there and Reboot works */
+int  hw_turbo_active(void);          /* 1 = running in Turbo mode */
+/* The second CPU (AVP) in Turbo: 1 = ready, 0 = does not answer (reboot), -1 = not in Turbo / unknown.
+ * Runs the tool's "status" (a few register reads): call it every few seconds, not every frame. */
+int  hw_turbo_avp(void);
+/* Put the other mode's kernel in place and restart: on 1 Turbo, on 0 Normal. Returns -1 and
+ * changes nothing when the switch failed (damaged kernel file, Reboot not possible). Does not
+ * come back when it worked. */
+int  hw_turbo_switch(int on);
+int  hw_turbo_reverted(void);        /* 1 once after Turbo was turned off because it kept failing (file deleted) */
+
 /* Time: the time zone is kept as hours from UTC (e.g. +3 = UTC+3). */
 void hw_apply_timezone(int hours);
 
@@ -95,6 +114,7 @@ void hw_clock_keep(uint32_t now_ms);        /* every frame: saves once a minute 
 #ifdef NZ_TESTING
 void hw_test_set_now(time_t t);             /* PC tests: the pretend clock (0 = follow the PC clock) */
 extern int hw_test_power_offs;              /* PC tests: how often hw_power_off() was called (it does nothing) */
+extern int hw_test_turbo_switches;          /* PC tests: how often hw_turbo_switch() switched (and would have restarted) */
 #endif
 
 #endif

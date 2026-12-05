@@ -30,6 +30,7 @@
 #include "desktop.h"
 #include "apps.h"
 #include "home.h"
+#include "topbar.h"
 #include "terminal.h"
 #include "editor.h"
 
@@ -137,6 +138,7 @@ int app_probe_connected(void);            /* app_probe.c */
 const char *app_probe_reading(void);
 const char *app_probe_detail(void);
 int app_settings_in_panel(void);
+int app_settings_row(void);               /* (tests) the chosen row */
 #include "bt.h"                           /* Settings > Bluetooth (app_settings.c + bt.c) */
 int app_settings_bt_page(void);
 const char *app_settings_bt_message(void);
@@ -454,10 +456,45 @@ static void make_tone(const char *path) { make_tone_at(path, 22050, 2); }
 /* heap memory in use right now (LVGL uses malloc here, so this counts the GUI too) */
 static long heap_used(void) { struct mallinfo2 m = mallinfo2(); return (long)m.uordblks; }
 
+/* ---- running a part of the tests (the whole run takes ~10 minutes; most of it is the 16 ms pause
+ * of every frame) ----
+ *   NZ_TEST_NUMBERS=1     print "[n]" before every check, to know the numbers for the others
+ *   NZ_TEST_FROM=n|text   the checks before it (a number, or part of its text) are not printed and the
+ *                         frames run faster (NZ_TEST_SKIP_US, default 2000 us instead of 16000), then the
+ *                         normal speed from it on. The code before it still runs: the later checks need
+ *                         what it set up.
+ *   NZ_TEST_UNTIL=n|text  stop (and print the result) after that check
+ *   NZ_TEST_MATCH=text    print only the checks with this text in them (failures are always printed)
+ *   NZ_TEST_FRAME_US=us   the pause of every frame (default 16000)
+ * Example: NZ_TEST_NUMBERS=1 and then NZ_TEST_FROM="Top bar: Title" NZ_TEST_UNTIL="Top bar in Arabic". */
+static int frame_us = 16000, normal_frame_us = 16000;
+/* the pause of a frame, and the clock scaled to match (display.c) */
+static void set_pace(int us) { frame_us = us; nzeus_test_set_time_scale(16000 / (us < 100 ? 100 : us)); }
+static int check_n;
+static const char *test_from, *test_until, *test_match;
+static int test_numbers, test_started = 1;
+
+static int test_hit(const char *spec, int n, const char *what)
+{
+    char *end;
+    long v = strtol(spec, &end, 10);
+    return *spec && !*end ? v == n : strstr(what, spec) != NULL;
+}
+
 static void check(int ok, const char *what)
 {
-    printf("%s  %s\n", ok ? "PASS" : "FAIL", what);
+    check_n++;
+    if (!test_started && test_hit(test_from, check_n, what)) { test_started = 1; set_pace(normal_frame_us); }
     if (!ok) failures++;
+    if ((test_started && (!test_match || strstr(what, test_match))) || !ok) {
+        if (test_numbers) printf("[%d] ", check_n);
+        printf("%s  %s\n", ok ? "PASS" : "FAIL", what);
+    }
+    if (test_until && test_hit(test_until, check_n, what)) {
+        printf("(stopped after check %d: %d failed so far)\n", check_n, failures);
+        fflush(stdout);
+        exit(failures ? 1 : 0);
+    }
 }
 
 /* the newest output line that is exactly `text`, or -1 */
@@ -489,7 +526,20 @@ static long long clock_file(void)
 static void (*frame_hook)(void);
 
 /* run n frames at ~60 per second (real time, because key repeat uses time) */
-static void frames(int n) { while (n--) { retro_run(); if (frame_hook) frame_hook(); usleep(16000); } }
+/* a helper script or program started by the core is still running (it needs real time) */
+static int children_running(void)
+{
+    char path[64], buf[16];
+    FILE *f;
+    int any = 0;
+    snprintf(path, sizeof path, "/proc/self/task/%d/children", (int)getpid());
+    if ((f = fopen(path, "r"))) { any = fgets(buf, sizeof buf, f) != NULL && buf[0] > ' '; fclose(f); }
+    return any;
+}
+/* One frame's pause: 16 ms like the console's 60 fps; shorter when NZ_TEST_FRAME_US / NZ_TEST_FROM ask for it,
+ * but never while a helper process runs (the tests wait for those in real time). */
+static void frame_pause(void) { usleep(frame_us < 16000 && children_running() ? 16000 : frame_us); }
+static void frames(int n) { while (n--) { retro_run(); if (frame_hook) frame_hook(); frame_pause(); } }
 /* frames without waiting (for the long stability test) */
 static void fast_frames(int n) { while (n--) { retro_run(); if (frame_hook) frame_hook(); } }
 /* the power driver's levels file (fake): the battery and charger readings */
@@ -825,6 +875,7 @@ static void fake_elm(void)
 }
 
 /* press and release a button (console bit numbers) */
+#define COLOR_EQ(a, b) ((a).full == (b).full)
 static void tap(int bit) { *keys |= 1u << bit; frames(2); *keys &= ~(1u << bit); frames(2); }
 
 /* the Terminal's on-screen keyboard: put the selection on a key, A presses it */
@@ -1704,8 +1755,8 @@ static void test_arabic(const char *pics)
         check(SA.x1 > PA.x2 && SA.x2 == 639 && PA.x1 == 0,
               "Mirrored in Arabic: Settings' sections on the right of the screen, the rows' panel on their left");
     }
-    check(!strcmp(app_settings_section_text(0), "المظهر") && !strcmp(app_settings_section_text(7), "واي فاي") &&
-          !strcmp(app_settings_section_text(8), "بلوتوث") &&
+    check(!strcmp(app_settings_section_text(0), "المظهر") && !strcmp(app_settings_section_text(8), "واي فاي") &&
+          !strcmp(app_settings_section_text(9), "بلوتوث") &&
           !strcmp(app_settings_row_label_text(0), "السمة") && !strcmp(app_settings_row_label_text(2), "اللغة") &&
           strstr(app_settings_row_value_text(2), "العربية") && strstr(app_settings_row_value_text(0), "الأصلية") &&
           shows_joined(app_settings_row_part(0, 1)),
@@ -1732,18 +1783,18 @@ static void test_arabic(const char *pics)
     {
         int fit = 1;
         char bad[300] = "";
-        static const char *const shots[13] = { NULL, "arabic_settings_sound", NULL, "arabic_settings_time", "arabic_settings_controls",
+        static const char *const shots[14] = { NULL, "arabic_settings_topbar", "arabic_settings_sound", NULL, "arabic_settings_time", "arabic_settings_controls",
                                                "arabic_settings_storage", NULL, "arabic_settings_wifi", "arabic_settings_bluetooth",
                                                "arabic_settings_usb", "arabic_settings_remote", "arabic_settings_about", "arabic_settings_power" };
-        for (int s = 1; s < 13; s++) {
+        for (int s = 1; s < 14; s++) {
             tap(3); frames(3);                        /* DOWN: the next section */
             if (!settings_rows_fit(why, sizeof why) && fit) {
                 fit = 0;
                 snprintf(bad, sizeof bad, "%s: %s", app_settings_section_text(s), why);
             }
-            if (s == 3)                               /* Date & time: the Day ("السبت 14") inside its arrows */
+            if (s == 4)                               /* Date & time: the Day ("السبت 14") inside its arrows */
                 fit &= first_char(app_settings_row_part(1, 2)) == SYM_LEFT && last_char(app_settings_row_part(1, 2)) == SYM_RIGHT;
-            if (s == 12)                              /* Power: the buttons' arrow on the left, pointing left */
+            if (s == 13)                              /* Power: the buttons' arrow on the left, pointing left */
                 fit &= first_char(app_settings_row_part(0, 1)) == SYM_LEFT && strstr(app_settings_row_label_text(0), "NZEUS Deck");
             if (shots[s]) { ui_toast_hide(); frames(2); save(shots[s]); }
         }
@@ -1839,14 +1890,14 @@ static void test_arabic(const char *pics)
           !strcmp(i18n_label_text(nz_menu_row_label(1)), "إعادة التشغيل") &&
           area_of(nz_menu_row_label(0)).x2 <= area_of(lv_obj_get_parent(nz_menu_row_label(0))).x2,
           "Power menu in Arabic: Shutdown and Reboot in Arabic, inside their tiles");
-    {                                                 /* mirrored: Shutdown the rightmost tile, RIGHT moves towards it */
+    {                                                 /* mirrored: Shutdown the rightmost tile, LEFT (on screen) moves to Reboot */
         lv_area_t P0 = area_of(lv_obj_get_parent(nz_menu_row_label(0))), P1 = area_of(lv_obj_get_parent(nz_menu_row_label(1)));
         int sel = nzui_selected();
-        nzui_key(NZ_KEY_RIGHT);
-        int after = nzui_selected();
         nzui_key(NZ_KEY_LEFT);
-        check(P0.x1 > P1.x2 && sel >= 1 && after == sel - 1 && nzui_selected() == sel,
-              "Mirrored in Arabic: the power menu from the right (Shutdown rightmost), RIGHT moves towards it");
+        int after = nzui_selected();
+        nzui_key(NZ_KEY_RIGHT);
+        check(P0.x1 > P1.x2 && sel == 0 && after == 1 && nzui_selected() == 0,
+              "Mirrored in Arabic: the power menu from the right (Shutdown rightmost), LEFT moves to Reboot");
     }
     save("arabic_power_menu");
     tap(14); frames(2);
@@ -1949,6 +2000,16 @@ static void test_arabic(const char *pics)
 
 int main(int argc, char **argv)
 {
+    {   /* running a part of the tests: see check() */
+        const char *e;
+        test_from = getenv("NZ_TEST_FROM"); test_until = getenv("NZ_TEST_UNTIL"); test_match = getenv("NZ_TEST_MATCH");
+        test_numbers = getenv("NZ_TEST_NUMBERS") != NULL;
+        if ((e = getenv("NZ_TEST_FRAME_US"))) { normal_frame_us = atoi(e); set_pace(normal_frame_us); }
+        if (test_from && test_from[0]) {
+            test_started = 0;
+            set_pace((e = getenv("NZ_TEST_SKIP_US")) ? atoi(e) : 2000);
+        }
+    }
     /* glibc keeps a few freed blocks in a per-thread cache that still counts
      * as "in use"; switch it off (by starting again) so leak checks are exact */
     if (!getenv("NZ_REEXEC")) {
@@ -2017,31 +2078,41 @@ int main(int argc, char **argv)
     frames(5);
     {
         nz_power_menu(); frames(2);
-        check(nzui_active() && nzui_selected() == 1, "Power: Sleep is hidden without kernel wake support");
-        tap(5); check(nzui_selected() == 1, "Power: RIGHT stays on Reboot (no Sleep tile)");
+        check(nzui_active() && nzui_selected() == 0, "Power: opens with Shutdown selected");
+        tap(5); check(nzui_selected() == 1, "Power: RIGHT selects Reboot");
+        tap(5); check(nzui_selected() == 1, "Power: RIGHT stays on Reboot (2 columns)");
+        tap(3); check(nzui_selected() == 1, "Power: DOWN stays on Reboot (no Sleep tile without kernel wake support)");
+        tap(7); check(nzui_selected() == 0, "Power: LEFT selects Shutdown");
+        check(!nz_power_menu_turbo_hint(), "Power: no X Info hint on the Shutdown tile");
         tap(14); frames(2);
         file_put(hw_sleep_state_file, "freeze mem\n");
         file_put(hw_wake_irqs_file, "14: 0 hc16xx-gpio 14 r36s-power-wake\n");
         check(!hw_can_sleep(), "Power: wake support also requires the power driver");
         file_put(hw_power_driver, "");
         nz_power_menu(); frames(2);
-        check(hw_can_sleep() && nzui_selected() == 2,
+        check(hw_can_sleep() && nzui_selected() == 0,
               "Power: Sleep is offered by default with a driver, wake IRQ and s2idle");
+        tap(3); check(nzui_selected() == 2, "Power: DOWN from Shutdown selects Sleep (second line)");
+        tap(5); check(nzui_selected() == 2, "Power: RIGHT stays on Sleep (no Turbo tile)");
+        tap(2); check(nzui_selected() == 0, "Power: UP goes back to Shutdown");
+        tap(5); tap(3); check(nzui_selected() == 2, "Power: DOWN from Reboot selects Sleep (the only tile below)");
         tap(14);
         settings_set("power_sleep", "off");
         nz_power_menu(); frames(2);
-        check(nzui_selected() == 1, "Power: power_sleep=off hides Sleep on a supported console");
+        tap(3); check(nzui_selected() == 0, "Power: power_sleep=off hides Sleep on a supported console");
         tap(14);
         settings_set("power_sleep", "on");
         file_put(hw_wake_irqs_file, "14: 0 hc16xx-gpio 14 other-irq\n");
         nz_power_menu(); frames(2);
-        check(!hw_can_sleep() && nzui_selected() == 1,
+        tap(3);
+        check(!hw_can_sleep() && nzui_selected() == 0,
               "Power: power_sleep=on cannot offer Sleep without the wake IRQ");
         tap(14);
         file_put(hw_wake_irqs_file, "14: 0 hc16xx-gpio 14 r36s-power-wake\n");
         file_put(hw_sleep_state_file, "mem\n");
         nz_power_menu(); frames(2);
-        check(!hw_can_sleep() && nzui_selected() == 1, "Power: Sleep needs the freeze state, not just mem");
+        tap(3);
+        check(!hw_can_sleep() && nzui_selected() == 0, "Power: Sleep needs the freeze state, not just mem");
         tap(14);
         file_put(hw_sleep_state_file, "freezer mem\n");
         check(!hw_can_sleep(), "Power: the s2idle state is a whole token");
@@ -2050,20 +2121,17 @@ int main(int argc, char **argv)
         check(!nzui_active(), "Power: a single press does not open the menu");
         frames(12);
         fake_power_down = 1; frames(2); fake_power_down = 0; frames(2);
-        check(nzui_active() && nzui_selected() == 2, "Power: a double press within 350 ms opens with Sleep selected");
+        check(nzui_active() && nzui_selected() == 0, "Power: a double press within 350 ms opens with Shutdown selected");
         save("power_menu");
-        tap(7); check(nzui_selected() == 1, "Power: LEFT selects Reboot");
-        tap(7); check(nzui_selected() == 0, "Power: LEFT selects Shutdown");
-        tap(5); check(nzui_selected() == 1, "Power: RIGHT selects Reboot");
         tap(14); check(!nzui_active(), "Power: B cancels");
-        nz_power_menu(); tap(13);
+        nz_power_menu(); tap(3); tap(13);
         check(!nzui_active() && !strcmp(ui_toast_text(), "Sleep is not available here"),
               "Power: selecting Sleep calls the hardware layer");
-        nz_power_menu(); tap(7); tap(13);
+        nz_power_menu(); tap(5); tap(13);
         check(!nzui_active() && !strcmp(ui_toast_text(), "Reboot is not possible here"),
               "Power: selecting Reboot calls the hardware layer");
         int power_offs = hw_test_power_offs;
-        nz_power_menu(); tap(7); tap(7); tap(13);
+        nz_power_menu(); tap(13);
         check(!nzui_active() && hw_test_power_offs == power_offs + 1,
               "Power: selecting Shutdown calls the hardware layer");
         fake_power_down = 1; frames(2); fake_power_down = 0; frames(2);
@@ -2102,7 +2170,7 @@ int main(int argc, char **argv)
         check(!nzui_active() && strstr(ui_toast_text(), "Please wait"),
               "Power: a helper lock blocks the menu even when the store is closed");
         unlink("/tmp/fake_power/store-lock/pid"); rmdir("/tmp/fake_power/store-lock");
-        nz_power_menu(); tap(7); tap(7);
+        nz_power_menu();
         mkdir("/tmp/fake_power/store-lock", 0755);
         file_put("/tmp/fake_power/store-lock/pid", owner);
         power_offs = hw_test_power_offs;
@@ -2127,6 +2195,117 @@ int main(int argc, char **argv)
         nz_power_menu(); tap(13);
         check(!nzui_active(), "Power: A cancels when B is the accept button");
         settings_set("accept_button", "a");
+        {   /* Turbo mode: the tile, the "X Info" hint, the info window and the switch */
+            time_t clock_before = hw_now();           /* (the rocket tests move the pretend clock) */
+            file_put("/tmp/fake_power/console.conf", "turbo = yes\n");
+            console_conf_clear(); console_conf_load("/tmp/fake_power/console.conf");
+            file_put("/tmp/fake_power/turbo-tool", "#!/bin/sh\nif [ \"$1\" = status ]; then [ -n \"$FAKE_STATUS_WRITES\" ] && echo \"mode = turbo\" > /tmp/fake_power/mode.conf; echo mode=turbo; echo avp=$(cat /tmp/fake_power/avp 2>/dev/null); exit 0; fi\necho \"$*\" >> /tmp/fake_power/turbo-calls\nexit ${FAKE_TURBO_RC:-0}\n");
+            chmod("/tmp/fake_power/turbo-tool", 0755);
+            unlink("/tmp/fake_power/turbo-calls");
+            hw_turbo_tool = "/tmp/fake_power/turbo-tool";
+            hw_turbo_mode_file = "/tmp/fake_power/mode.conf";
+            hw_turbo_reverted_file = "/tmp/fake_power/reverted";
+            file_put(hw_turbo_mode_file, "mode = normal\n");
+            check(hw_turbo_supported() && !hw_turbo_active(), "Turbo: supported (console.conf turbo = yes, the tool is there), running Normal");
+            nz_power_menu(); frames(2);
+            tap(3); tap(5);
+            check(nzui_selected() == 3 && nz_power_menu_turbo_hint() &&
+                  !strcmp(i18n_label_text(nz_menu_row_label(3)), "Reboot to Turbo"),
+                  "Turbo: the fourth tile (second line, right) is 'Reboot to Turbo' and the hint row offers X Info");
+            save("power_menu_turbo");
+            tap(7); check(nzui_selected() == 2 && !nz_power_menu_turbo_hint(), "Turbo: leaving the tile takes the X Info hint away");
+            tap(12); check(!nz_turbo_info_open(), "Turbo: X does nothing on the Sleep tile");
+            tap(5); tap(12); frames(2);
+            check(nz_turbo_info_open() && lv_obj_get_child_cnt(nz_turbo_info_body()) == 5,
+                  "Turbo: X on the Turbo tile opens the info window (5 paragraphs)");
+            save("power_menu_turbo_info");
+            tap(3); tap(2); tap(5); tap(7);
+            check(nz_turbo_info_open() && nzui_selected() == 3, "Turbo: while the info is open the D-pad only scrolls it");
+            tap(13); check(nz_turbo_info_open(), "Turbo: A does not close the info window");
+            tap(14); frames(2);
+            check(!nz_turbo_info_open() && nzui_active() && nzui_selected() == 3 && nz_power_menu_turbo_hint(),
+                  "Turbo: B closes the info and returns to the power menu on the Turbo tile");
+            tap(13); frames(2);
+            FILE *calls = fopen("/tmp/fake_power/turbo-calls", "r");
+            char call[64] = "";
+            if (calls) { if (!fgets(call, sizeof call, calls)) call[0] = 0; fclose(calls); }
+            check(!nzui_active() && hw_test_turbo_switches == 1 && !strcmp(call, "set turbo\n"),
+                  "Turbo: A on the tile runs the tool's 'set turbo' and restarts");
+            file_put(hw_turbo_mode_file, "mode = turbo\n");
+            check(hw_turbo_active(), "Turbo: mode.conf says turbo -> active");
+            nz_power_menu(); frames(2);
+            tap(3); tap(5);
+            check(!strcmp(i18n_label_text(nz_menu_row_label(3)), "Reboot to Normal"), "Turbo: in Turbo the tile says 'Reboot to Normal'");
+            tap(13); frames(2);
+            calls = fopen("/tmp/fake_power/turbo-calls", "r");
+            char last[64] = "";
+            while (calls && fgets(call, sizeof call, calls)) snprintf(last, sizeof last, "%s", call);
+            if (calls) fclose(calls);
+            check(hw_test_turbo_switches == 2 && !strcmp(last, "set normal\n"), "Turbo: A on 'Reboot to Normal' runs 'set normal'");
+            setenv("FAKE_TURBO_RC", "1", 1);
+            nz_power_menu(); frames(2);
+            tap(3); tap(5); tap(13); frames(2);
+            check(hw_test_turbo_switches == 2 && !strcmp(ui_toast_text(), "Could not switch the mode, nothing was changed"),
+                  "Turbo: a failing tool leaves the mode and says so");
+            unsetenv("FAKE_TURBO_RC");
+            /* the rocket in the top bar: asked from the tool every 10 s, green / red / hidden */
+            file_put(hw_turbo_mode_file, "mode = turbo\n");
+            file_put("/tmp/fake_power/avp", "ready\n");
+            hw_test_set_now(time(NULL) + 1000); frames(3);
+            check(home_turbo_state() == 1 && !lv_obj_has_flag(home_turbo_obj(), LV_OBJ_FLAG_HIDDEN) &&
+                  !lv_obj_has_flag(desktop_tray_item(TRAY_TURBO), LV_OBJ_FLAG_HIDDEN),
+                  "Rocket: Turbo + AVP ready -> shown (Home and desktop tray)");
+            lv_color_t green = lv_obj_get_style_img_recolor(home_turbo_obj(), 0);
+            save("home_rocket_green");
+            file_put("/tmp/fake_power/avp", "stuck\n");
+            hw_test_set_now(time(NULL) + 1005); frames(3);
+            check(home_turbo_state() == 1, "Rocket: the tool is asked only every 10 s");
+            hw_test_set_now(time(NULL) + 1020); frames(3);
+            lv_color_t red = lv_obj_get_style_img_recolor(home_turbo_obj(), 0);
+            check(home_turbo_state() == 0 && red.full != green.full &&
+                  lv_obj_get_style_img_recolor(desktop_tray_item(TRAY_TURBO), 0).full == red.full,
+                  "Rocket: AVP not answering -> red (a different colour, both places)");
+            save("home_rocket_red");
+            lv_event_send(desktop_tray_item(TRAY_TURBO), LV_EVENT_CLICKED, NULL);
+            check(strstr(ui_toast_text(), "does not answer") != NULL, "Rocket: clicking the red tray rocket says why");
+            file_put("/tmp/fake_power/avp", "ready\n");
+            hw_test_set_now(time(NULL) + 1040); frames(3);
+            lv_event_send(desktop_tray_item(TRAY_TURBO), LV_EVENT_CLICKED, NULL);
+            check(home_turbo_state() == 1 && strstr(ui_toast_text(), "is ready") != NULL, "Rocket: back to green and the tray says ready");
+            file_put(hw_turbo_mode_file, "mode = normal\n");
+            hw_test_set_now(time(NULL) + 1060); frames(3);
+            check(home_turbo_state() == -1 && lv_obj_has_flag(home_turbo_obj(), LV_OBJ_FLAG_HIDDEN) &&
+                  lv_obj_has_flag(desktop_tray_item(TRAY_TURBO), LV_OBJ_FLAG_HIDDEN),
+                  "Rocket: Normal mode -> hidden");
+            /* no mode.conf (the boot step did not run): the tool is asked to write it */
+            unlink(hw_turbo_mode_file);
+            check(!hw_turbo_active(), "Turbo: no mode.conf and a tool that does not write one -> Normal");
+            setenv("FAKE_STATUS_WRITES", "1", 1);
+            hw_test_set_now(hw_now() + 30);                  /* (it is asked at most every 10 s) */
+            check(hw_turbo_active(), "Turbo: no mode.conf -> the tool's status writes it, then it is read");
+            unsetenv("FAKE_STATUS_WRITES");
+            unlink(hw_turbo_mode_file);
+            file_put(hw_turbo_reverted_file, "");
+            check(hw_turbo_reverted() == 1 && hw_turbo_reverted() == 0, "Turbo: the fall-back note is reported once and deleted");
+            unlink("/tmp/fake_power/avp");
+            hw_test_set_now(clock_before);           /* (the clock as it was: a later test checks it) */
+            file_put("/tmp/fake_power/console.conf", "turbo = no\n");
+            console_conf_clear(); console_conf_load("/tmp/fake_power/console.conf");
+            check(!hw_turbo_supported(), "Turbo: console.conf turbo = no -> not supported");
+            nz_power_menu(); frames(2);
+            tap(3); tap(5);
+            check(nzui_selected() == 2 && !nz_power_menu_turbo_hint(), "Turbo: no Turbo tile on a console without it (the grid has 3 tiles)");
+            tap(14); frames(2);
+            file_put("/tmp/fake_power/console.conf", "turbo = yes\n");
+            console_conf_clear(); console_conf_load("/tmp/fake_power/console.conf");
+            unlink("/tmp/fake_power/turbo-tool");
+            check(!hw_turbo_supported(), "Turbo: no tool -> not supported");
+            console_conf_clear();
+            hw_turbo_tool = "";
+            unlink(hw_turbo_mode_file);
+            unlink("/tmp/fake_power/console.conf");
+            unlink("/tmp/fake_power/turbo-calls");
+        }
         settings_set("power_sleep", "off");
         unlink(hw_power_driver);
         unlink(hw_sleep_state_file);
@@ -2898,9 +3077,9 @@ int main(int argc, char **argv)
         wifi_autooff_file = "/tmp/fake_sdcard/nzeus/wifi/autojoin-off";
         unlink(wifi_autooff_file);
         ui_open_app(APP_SETTINGS); frames(3);
-        for (int i = 0; i < 7; i++) tap(3);          /* DOWN x7: Wi-Fi */
+        for (int i = 0; i < 8; i++) tap(3);          /* DOWN x8: Wi-Fi */
         for (int i = 0; i < 200 && !strstr(app_settings_row_value(1), "192.168"); i++) frames(1);
-        check(app_settings_section() == 7 && !strcmp(app_settings_row_value(1), "My Home WiFi - 192.168.1.57") &&
+        check(app_settings_section() == 8 && !strcmp(app_settings_row_value(1), "My Home WiFi - 192.168.1.57") &&
               strstr(app_settings_row_value(2), "ON") && !strcmp(app_settings_row_value(3), "2 saved"),
               "Settings > Wi-Fi: joined network + address, 'Join saved networks by itself' ON, '2 saved'");
         save("core_wifi_settings");
@@ -2929,7 +3108,7 @@ int main(int argc, char **argv)
             FILE *zf = fopen("/tmp/fake_swaps", "w");
             if (zf) { fputs("Filename Type Size Used Priority\n", zf); fclose(zf); }
             tap(13); frames(2);                            /* A: rows */
-            check(app_settings_section() == 5 && popup_label(lv_scr_act(), "Card health", 12) &&
+            check(app_settings_section() == 6 && popup_label(lv_scr_act(), "Card health", 12) &&
                   popup_label(lv_scr_act(), "SD card (Linux data)", 12) && !popup_label(lv_scr_act(), "Repair", 12) &&
                   !popup_label(lv_scr_act(), "Check the card", 12) && !popup_label(lv_scr_act(), "More space", 12) &&
                   !popup_label(lv_scr_act(), "Fast SD", 12),
@@ -2972,7 +3151,7 @@ int main(int argc, char **argv)
             sysinfo_version_file = vf;
             for (int i = 0; i < 6; i++) tap(3);        /* DOWN x6: About */
             frames(2);
-            check(app_settings_section() == 11 && !strcmp(app_settings_row_value(0), "NZEUS Deck v9.8-beta.7") &&
+            check(app_settings_section() == 12 && !strcmp(app_settings_row_value(0), "NZEUS Deck v9.8-beta.7") &&
                   !strstr(app_settings_row_value(0), "0.9"),
                   "Settings > About: Version shows the release's own version (nzeus/VERSION on the card)");
             char v[96];
@@ -3035,10 +3214,10 @@ int main(int argc, char **argv)
             sysinfo_version_file = "/sdcard/nzeus/VERSION";
             tap(3);                                    /* DOWN: Power (the last) */
         }
-        /* all 13 sections: the last one (Power) must be fully on the screen when chosen */
+        /* all 14 sections: the last one (Power) must be fully on the screen when chosen */
         frames(2);
         { int app_settings_section_on_screen(int i);
-          check(app_settings_section() == 12 && app_settings_section_on_screen(12) && app_settings_section_on_screen(0),
+          check(app_settings_section() == 13 && app_settings_section_on_screen(13) && app_settings_section_on_screen(0),
                 "Settings: with 13 sections the last one (Power) is on the screen too"); }
         save("core_settings_power_visible");
         /* Power: restart NZEUS, restart the console, power off - no Safe mode on this system */
@@ -3065,7 +3244,7 @@ int main(int argc, char **argv)
             for (int i = 0; i < 11; i++) tap(2);           /* UP x11: Sound */
             tap(13); frames(2);                            /* A: rows */
             for (int i = 0; i < 100 && strcmp(app_settings_row_value(0), "< no sound card >"); i++) frames(1);
-            check(app_settings_section() == 1 && strstr(app_settings_row_value(0), "no sound card") &&
+            check(app_settings_section() == 2 && strstr(app_settings_row_value(0), "no sound card") &&
                   strstr(app_settings_row_value(1), "always on"),
                   "Settings > Sound: no sound card = says so; no speaker switch = 'always on'");
             tap(5); frames(2);                             /* RIGHT on Volume */
@@ -3103,7 +3282,7 @@ int main(int argc, char **argv)
             tap(3); tap(3); tap(3); tap(13); frames(2);    /* DOWN x3: Controls, A: rows */
             for (int i = 0; i < 3; i++) tap(3);            /* DOWN x3: Vol- / serial pin */
             frames(2);
-            check(app_settings_section() == 4 && strstr(app_settings_row_value(3), "Not here"),
+            check(app_settings_section() == 5 && strstr(app_settings_row_value(3), "Not here"),
                   "Settings > Controls: 'Vol- / serial pin' says 'Not here' without the power driver's voldown file");
             tap(5); frames(2);
             check(!strcmp(ui_toast_text(), "Not possible on this system"), "Settings > Controls: switching it there is refused plainly");
@@ -3322,10 +3501,241 @@ int main(int argc, char **argv)
         }
         unlink(FAKE_LEVELS);                             /* (no battery again for the other tests) */
         ui_set_charging(1); ui_set_status("12:00", 48, 1); frames(1);
-        check(strstr(home_status_text(), "48%") && strstr(home_status_text(), LV_SYMBOL_CHARGE),
-              "Status bar: battery 48 % with the charging sign");
+        check(strstr(home_battery_number(), "48%") && strstr(home_battery_number(), LV_SYMBOL_CHARGE) && home_battery_icon_shown(),
+              "Status bar: battery picture with 48 % and the charging sign");
+        check(!strstr(home_status_text(), "%") && strstr(home_status_text(), "12:00"),
+              "Status bar: the text keeps only Wi-Fi and the clock (the battery is a picture)");
         ui_set_charging(0); ui_set_status("12:00", -1, 1); frames(1);
-        check(!strstr(home_status_text(), "%"), "Status bar: unknown battery = no number");
+        check(!home_battery_icon_shown() && !home_battery_number()[0], "Status bar: unknown battery = no picture, no number");
+        settings_set("battery_display", "percent");
+        ui_set_status("12:00", 73, 1); frames(1);
+        save("home_battery_percent");
+        settings_set("battery_display", "bars");
+        ui_set_status("12:00", 73, 1); frames(1);
+        save("home_battery_bars");
+        ui_set_status("12:00", 48, 1); frames(1);
+        check(home_battery_icon_shown() && !home_battery_number()[0] && home_battery_icon_bars() == 2,
+              "Status bar: bars mode = the picture with 2 of 4 bars at 48 %, no number");
+        ui_set_status("12:00", 90, 1); frames(1);
+        check(home_battery_icon_bars() == 4, "Status bar: bars mode, 90 % = 4 bars");
+        ui_set_status("12:00", 5, 1); frames(1);
+        check(home_battery_icon_bars() == 0 && home_battery_icon_shown(), "Status bar: bars mode, 5 % = frame only");
+        settings_set("battery_display", "percent");
+        ui_set_status("12:00", 48, 1); frames(1);
+        check(home_battery_icon_bars() == 1 && !strcmp(home_battery_number(), "48%"),
+              "Status bar: percent mode = one proportional bar and the number");
+        settings_set("battery_display", "auto");
+    }
+
+    /* ---- Settings > Top bar: the name, the order of the items, the sign modes, the date ---- */
+    {
+        int order[TB_ITEMS];
+        const int all[TB_ITEMS] = { TB_CLOCK, TB_NETWORK, TB_BATTERY, TB_TURBO, TB_USB };       /* the default order */
+        char text[40];
+        time_t t14 = 14 * 3600 + 1 * 60 + 5 * 86400;         /* 14:01 UTC on 6 Jan 1970 (TZ is UTC in the tests) */
+        time_t clock_before = hw_now(), real_before = time(NULL);   /* (the pretend clock moves in here) */
+        const char *udc_before = hw_udc_dir;
+        char *tz_before = getenv("TZ") ? strdup(getenv("TZ")) : NULL;
+        setenv("TZ", "UTC", 1); tzset();
+        mkdir("/tmp/fake_power/udc", 0755); mkdir("/tmp/fake_power/udc/musb", 0755);
+        file_put("/tmp/fake_power/udc/musb/state", "configured\n");
+        hw_udc_dir = "/tmp/fake_power/udc";                  /* (the core asks it every second) */
+        file_put("/tmp/fake_power/console.conf", "turbo = yes\n");
+        console_conf_clear(); console_conf_load("/tmp/fake_power/console.conf");
+        file_put("/tmp/fake_power/turbo-tool", "#!/bin/sh\necho mode=turbo\necho avp=ready\n");   /* (a console with Turbo) */
+        chmod("/tmp/fake_power/turbo-tool", 0755);
+        hw_turbo_tool = "/tmp/fake_power/turbo-tool";
+        settings_set("topbar_order", ""); settings_set("topbar_title", "left"); settings_set("topbar_turbo", "color");
+        settings_set("topbar_network", "connected"); settings_set("topbar_usb", "on"); settings_set("topbar_date", "off");
+        settings_set("topbar_clock", "24h"); settings_set("battery_display", "percent");
+        ui_set_charging(0); ui_set_status("12:00", 48, 1); ui_set_usb(1); ui_set_turbo(1);
+
+        topbar_order(order);
+        check(!memcmp(order, all, sizeof all), "Top bar: the default order is clock, network, battery, turbo, USB (as before, the USB sign left of the rocket)");
+        check(home_topbar_x(TB_CLOCK) > home_topbar_x(TB_NETWORK) && home_topbar_x(TB_NETWORK) > home_topbar_x(TB_BATTERY) &&
+              home_topbar_x(TB_BATTERY) > home_topbar_x(TB_TURBO) && home_topbar_x(TB_TURBO) > home_topbar_x(TB_USB) &&
+              home_topbar_x(TB_USB) > 0,
+              "Top bar: the first item of the order is at the very end of the bar, the others follow towards the left");
+        check(640 - home_topbar_right(TB_CLOCK) == 14 &&
+              home_topbar_x(TB_CLOCK) - home_topbar_right(TB_NETWORK) == 14 && home_topbar_x(TB_NETWORK) - home_topbar_right(TB_BATTERY) == 14 &&
+              home_topbar_x(TB_BATTERY) - home_topbar_right(TB_TURBO) == 14 - 3 && home_topbar_x(TB_TURBO) - home_topbar_right(TB_USB) == 14 - 4,
+              "Top bar: the same space (14 px) from the end of the bar to the first item and between all the items "
+              "(counted from what is drawn: the rocket picture has 4 and 3 empty pixels at its sides)");
+        save("home_topbar_default");
+
+        /* the order file: unknown names dropped, missing ones back in their default places */
+        settings_set("topbar_order", "turbo,bogus,clock,turbo");
+        topbar_order(order);
+        check(order[0] == TB_TURBO && order[1] == TB_CLOCK && order[2] == TB_NETWORK && order[3] == TB_BATTERY && order[4] == TB_USB,
+              "Top bar: an order with a wrong or doubled name is repaired");
+        settings_set("topbar_order", "");
+        check(topbar_move(TB_BATTERY, -1, all, TB_ITEMS) == 1, "Top bar: an item moves one place towards the end");
+        topbar_order(order);
+        check(order[1] == TB_BATTERY && order[2] == TB_NETWORK && file_contains(NZ_SDCARD "/nzeus/settings.ini", "topbar_order=clock,battery,network,turbo,usb"),
+              "Top bar: ... swapping with its neighbour, saved in settings.ini");
+        check(topbar_move(TB_CLOCK, -1, all, TB_ITEMS) == 0 && topbar_move(TB_USB, +1, all, TB_ITEMS) == 0,
+              "Top bar: the first cannot go further up, the last not further down");
+        {   /* an unlisted item (Turbo on a console without it) stays where it is */
+            const int no_turbo[4] = { TB_CLOCK, TB_BATTERY, TB_NETWORK, TB_USB };
+            topbar_move(TB_USB, -1, no_turbo, 4);
+            topbar_order(order);
+            check(order[2] == TB_USB && order[3] == TB_TURBO && order[4] == TB_NETWORK, "Top bar: moving among the listed items leaves the others in place");
+        }
+        settings_set("topbar_order", "turbo,battery,usb,network,clock"); ui_topbar_changed(); frames(2);
+        check(home_topbar_x(TB_TURBO) > home_topbar_x(TB_BATTERY) && home_topbar_x(TB_BATTERY) > home_topbar_x(TB_USB) &&
+              home_topbar_x(TB_USB) > home_topbar_x(TB_NETWORK) && home_topbar_x(TB_NETWORK) > home_topbar_x(TB_CLOCK),
+              "Top bar: a new order lays the bar out again at once (the reverse)");
+        settings_set("topbar_order", ""); ui_topbar_changed(); frames(2);
+
+        /* the name */
+        check(home_title_x() > 0 && home_title_x() < 30, "Top bar: the name is at the start (left) by default");
+        settings_set("topbar_title", "center"); ui_topbar_changed(); frames(2);
+        check(abs(home_title_x() + home_title_width() / 2 - 320) <= 2, "Top bar: Center puts the name in the middle");
+        settings_set("topbar_title", "right"); ui_topbar_changed(); frames(2);
+        check(home_title_x() + home_title_width() >= 620 && home_topbar_x(TB_CLOCK) + 40 < home_title_x(),
+              "Top bar: Right puts the name at the end, and the items sit beside it, not on it");
+        settings_set("topbar_title", "off"); ui_topbar_changed(); frames(2);
+        check(home_title_x() == -1 && home_topbar_x(TB_CLOCK) > 500, "Top bar: Off hides the name (the items stay at the end)");
+        save("home_topbar_title_off");
+        settings_set("topbar_title", "left"); ui_topbar_changed(); frames(2);
+
+        /* Turbo icon: off / static / color */
+        lv_color_t gr = th_color(0x3ddc84), tx = th_color(theme()->text);
+        check(COLOR_EQ(lv_obj_get_style_img_recolor(home_turbo_obj(), 0), gr), "Top bar: Turbo icon Color shows the AVP state (green)");
+        ui_set_turbo(0); frames(1);
+        check(COLOR_EQ(lv_obj_get_style_img_recolor(home_turbo_obj(), 0), th_color(0xff5252)), "Top bar: ... red when it does not answer");
+        settings_set("topbar_turbo", "static"); ui_topbar_changed(); frames(1);
+        check(COLOR_EQ(lv_obj_get_style_img_recolor(home_turbo_obj(), 0), tx) && home_topbar_x(TB_TURBO) > 0,
+              "Top bar: Turbo icon Static is the theme's own colour whatever the state (and still shown)");
+        settings_set("topbar_turbo", "off"); ui_topbar_changed(); frames(1);
+        check(home_topbar_x(TB_TURBO) == -1 && lv_obj_has_flag(desktop_tray_item(TRAY_TURBO), LV_OBJ_FLAG_HIDDEN),
+              "Top bar: Turbo icon Off hides the rocket (Home and the desktop tray)");
+        settings_set("topbar_turbo", "color"); ui_set_turbo(1); frames(1);
+
+        /* the network sign: when connected / always / off */
+        ui_set_status("12:00", 48, 0);
+        check(home_topbar_x(TB_NETWORK) == -1, "Top bar: Network 'when connected' hides the sign when there is no Wi-Fi");
+        settings_set("topbar_network", "always"); ui_topbar_changed(); frames(1);
+        check(home_topbar_x(TB_NETWORK) > 0 && home_net_dimmed(), "Top bar: Network 'always' shows it dimmed while not connected");
+        ui_set_status("12:00", 48, 1);
+        check(home_topbar_x(TB_NETWORK) > 0 && !home_net_dimmed(), "Top bar: ... and bright once connected");
+        settings_set("topbar_network", "off"); ui_topbar_changed(); frames(1);
+        check(home_topbar_x(TB_NETWORK) == -1, "Top bar: Network off hides it even when connected");
+        settings_set("topbar_network", "connected"); ui_topbar_changed(); frames(1);
+
+        /* the USB sign */
+        check(home_topbar_x(TB_USB) > 0, "Top bar: the USB sign is shown while a PC is connected");
+        ui_set_usb(0); frames(1);
+        check(home_topbar_x(TB_USB) == -1, "Top bar: ... gone when it is unplugged");
+        ui_set_usb(1); settings_set("topbar_usb", "off"); ui_topbar_changed(); frames(1);
+        check(home_topbar_x(TB_USB) == -1, "Top bar: USB off hides the sign");
+        settings_set("topbar_usb", "on"); ui_topbar_changed(); frames(1);
+        {   /* the console's USB device controller: "configured" = a PC has set it up */
+            const char *saved = hw_udc_dir;
+            file_put("/tmp/fake_power/udc/musb/state", "not attached\n");
+            check(!hw_usb_pc_connected(), "USB: a controller that is not attached = no PC");
+            file_put("/tmp/fake_power/udc/musb/state", "configured\n");
+            check(hw_usb_pc_connected(), "USB: 'configured' = a PC is connected");
+            hw_udc_dir = "/tmp/fake_power/no-such-udc";
+            check(!hw_usb_pc_connected(), "USB: no controller = no PC");
+            hw_udc_dir = saved;
+            file_put("/tmp/fake_power/udc/musb/state", "configured\n");
+        }
+
+        /* the clock format and the date */
+        topbar_format_time(text, sizeof text, t14);
+        check(!strcmp(text, "14:01"), "Top bar: the clock is 24-hour by default");
+        settings_set("topbar_clock", "12h");
+        topbar_format_time(text, sizeof text, t14);
+        check(!strcmp(text, "2:01 PM"), "Top bar: 12-hour clock: 2:01 PM");
+        topbar_format_time(text, sizeof text, 5 * 86400);
+        check(!strcmp(text, "12:00 AM"), "Top bar: 12-hour clock: midnight is 12:00 AM");
+        settings_set("topbar_clock", "24h");
+        topbar_format_date(text, sizeof text, t14);
+        check(text[0] == 0, "Top bar: no date by default");
+        settings_set("topbar_date", "short"); topbar_format_date(text, sizeof text, t14);
+        check(!strcmp(text, "06.01"), "Top bar: short date 06.01");
+        settings_set("topbar_date", "long"); topbar_format_date(text, sizeof text, t14);
+        check(!strcmp(text, "Tue 6 Jan"), "Top bar: long date Tue 6 Jan");
+        hw_test_set_now(t14); ui_set_status("14:01", 48, 1);
+        check(!strcmp(home_status_text(), "Tue 6 Jan  14:01"), "Top bar: the date is shown before the clock");
+        settings_set("topbar_date", "off"); ui_topbar_changed(); frames(1);
+        check(!strcmp(home_status_text(), "14:01"), "Top bar: date Off = the clock alone");
+
+        /* the Settings section: rows, X / Y, the choices */
+        ui_open_app(APP_SETTINGS); frames(3);
+        ui_key(NZ_KEY_DOWN); frames(2);
+        check(app_settings_section() == 1 && !strcmp(app_settings_section_text(1), "Top bar"), "Settings: the Top bar section follows Appearance");
+        ui_key(NZ_KEY_A); frames(2);
+        check(app_settings_in_panel() && !strcmp(app_settings_row_label_text(0), "Title") && !strcmp(app_settings_row_label_text(1), "Clock") &&
+              !strcmp(app_settings_row_label_text(2), "Network") && !strcmp(app_settings_row_label_text(3), "Battery") &&
+              !strcmp(app_settings_row_label_text(4), "Turbo icon") && !strcmp(app_settings_row_label_text(5), "USB") &&
+              !strcmp(app_settings_row_label_text(6), "Date"),
+              "Settings > Top bar: Title, the items in the bar's order, Date");
+        check(home_preview_title_x() > 0 && home_preview_title_x() < 30 && home_preview_x(TB_CLOCK) > 200 &&
+              home_preview_x(TB_CLOCK) > home_preview_x(TB_NETWORK) && home_preview_x(TB_NETWORK) > home_preview_x(TB_BATTERY) &&
+              home_preview_x(TB_BATTERY) > home_preview_x(TB_TURBO) && home_preview_x(TB_TURBO) > home_preview_x(TB_USB) &&
+              home_preview_x(TB_USB) > home_preview_title_x() + 100,
+              "Settings > Top bar: the bar is drawn above the rows, with every item (even those not there now)");
+        ui_key(NZ_KEY_RIGHT); frames(1);
+        check(topbar_title() == TB_TITLE_CENTER && strstr(app_settings_row_value(0), "Center") &&
+              home_preview_title_x() > 100 && home_preview_title_x() < 300,
+              "Settings > Top bar: RIGHT on Title: Center (the bar above follows at once)");
+        ui_key(NZ_KEY_RIGHT); ui_key(NZ_KEY_RIGHT); ui_key(NZ_KEY_RIGHT); frames(1);
+        check(topbar_title() == TB_TITLE_LEFT, "Settings > Top bar: Title cycles Left, Center, Right, Off and round");
+        ui_key(NZ_KEY_X); frames(1);
+        check(app_settings_row() == 0 && !strcmp(app_settings_row_label_text(1), "Clock"), "Settings > Top bar: X on the Title row moves nothing");
+        ui_key(NZ_KEY_DOWN); ui_key(NZ_KEY_DOWN); ui_key(NZ_KEY_DOWN); frames(1);                          /* Battery */
+        check(app_settings_row() == 3 && !strcmp(app_settings_row_label_text(3), "Battery"), "Settings > Top bar: the Battery row");
+        ui_key(NZ_KEY_X); frames(2);
+        ui_set_status("12:00", 48, 1);                       /* (the core's own update has no battery here) */
+        check(!strcmp(app_settings_row_label_text(2), "Battery") && !strcmp(app_settings_row_label_text(3), "Network") && app_settings_row() == 2,
+              "Settings > Top bar: X moves the chosen item up one place, the selection follows it");
+        check(file_contains(NZ_SDCARD "/nzeus/settings.ini", "topbar_order=clock,battery,network,turbo,usb") &&
+              home_topbar_x(TB_BATTERY) > home_topbar_x(TB_NETWORK) && home_preview_x(TB_BATTERY) > home_preview_x(TB_NETWORK),
+              "Settings > Top bar: ... saved, and Home's bar and the copy above the rows change at once");
+        ui_key(NZ_KEY_Y); frames(2); ui_set_status("12:00", 48, 1);
+        check(!strcmp(app_settings_row_label_text(3), "Battery") && app_settings_row() == 3 &&
+              home_topbar_x(TB_BATTERY) < home_topbar_x(TB_NETWORK) && home_preview_x(TB_BATTERY) < home_preview_x(TB_NETWORK),
+              "Settings > Top bar: Y moves it down again");
+        ui_key(NZ_KEY_DOWN); frames(1);                                                                      /* Turbo icon */
+        ui_key(NZ_KEY_RIGHT); frames(1);
+        check(app_settings_row() == 4 && topbar_turbo() == TB_TURBO_STATIC && strstr(app_settings_row_value(4), "Static"),
+              "Settings > Top bar: Turbo icon: Color -> Static");
+        ui_key(NZ_KEY_DOWN); ui_key(NZ_KEY_Y); frames(1);                                                    /* USB, the last item */
+        check(app_settings_row() == 5 && !strcmp(app_settings_row_label_text(5), "USB"), "Settings > Top bar: Y on the last item moves nothing");
+        ui_key(NZ_KEY_DOWN); ui_key(NZ_KEY_RIGHT); frames(1);                                                /* Date */
+        check(topbar_date() == TB_DATE_SHORT && strstr(app_settings_row_value(6), "Short") && strlen(home_preview_clock()) > 6,
+              "Settings > Top bar: Date: Off -> Short (the copy's clock shows it)");
+        save("settings_topbar");
+        ui_key(NZ_KEY_B); ui_key(NZ_KEY_UP); frames(1);
+        ui_key(NZ_KEY_X); frames(1);
+        check(app_settings_section() == 0, "Settings: X outside the Top bar rows does nothing");
+        apps_close(apps_get(APP_SETTINGS)); frames(2);
+        {   /* a console without Turbo: no Turbo row, the order keeps it */
+            console_conf_clear();
+            ui_open_app(APP_SETTINGS); frames(3);
+            ui_key(NZ_KEY_DOWN); ui_key(NZ_KEY_A); frames(2);
+            check(!strcmp(app_settings_row_label_text(5), "Date") && home_preview_x(TB_TURBO) == -1,
+                  "Settings > Top bar: on a console without Turbo there is no Turbo icon row");
+            apps_close(apps_get(APP_SETTINGS)); frames(2);
+        }
+        /* Arabic mirrors the bar: the name at the right, the first item at the left */
+        i18n_set(LANG_AR); frames(3);
+        ui_set_status("12:00", 48, 1);
+        check(home_title_x() > 400 && home_topbar_x(TB_CLOCK) < 120, "Top bar in Arabic: the name on the right, the items from the left");
+        settings_set("topbar_title", "right"); ui_topbar_changed(); ui_set_status("12:00", 48, 1); frames(2); ui_set_status("12:00", 48, 1);
+        check(home_title_x() < 100 && home_topbar_x(TB_CLOCK) > home_title_x() + home_title_width(),
+              "Top bar in Arabic: 'right' is the end of the line, so the name goes to the left, the items beside it");
+        i18n_set(LANG_EN); frames(3);
+        settings_set("topbar_title", "left"); settings_set("topbar_order", ""); settings_set("topbar_date", "off");
+        settings_set("topbar_turbo", "color"); settings_set("topbar_clock", "24h");
+        ui_set_turbo(-1); ui_set_usb(0); ui_topbar_changed(); frames(2);
+        hw_udc_dir = udc_before;
+        if (tz_before) { setenv("TZ", tz_before, 1); free(tz_before); } else unsetenv("TZ");
+        tzset();
+        hw_test_set_now(clock_before + (time(NULL) - real_before));   /* the pretend clock as if nothing happened */
+        frames(2);
     }
 
     /* ---- Settings > Bluetooth (fake nzeus-bt and nzeus-bt-up.sh; their state in /tmp/fake_bt) ---- */
@@ -3396,9 +3806,9 @@ int main(int argc, char **argv)
               "Bluetooth: scan lines are read (no name -> address), bad addresses refused");
 
         ui_open_app(APP_SETTINGS); frames(3);
-        for (int i = 0; i < 8; i++) tap(3);              /* DOWN x8: Bluetooth */
+        for (int i = 0; i < 9; i++) tap(3);              /* DOWN x9: Bluetooth */
         WAIT_FOR(bt_state() == BT_OFF);
-        check(app_settings_section() == 8 && bt_state() == BT_OFF, "Bluetooth: Settings has a Bluetooth section, it says off");
+        check(app_settings_section() == 9 && bt_state() == BT_OFF, "Bluetooth: Settings has a Bluetooth section, it says off");
         save("core_bt_1_off");
         tap(13); tap(13); frames(2);                     /* A: into the rows, A: switch on (the dongle is "missing") */
         frames(12);
@@ -3572,8 +3982,8 @@ int main(int argc, char **argv)
                        "printf '00:1B:66:00:00:10\\tWH-1000XM4\\taudio\\tclassic\\t-45\\tyes\\n' > /tmp/fake_bt/scan_extra") != 0) {}
             ui_open_app(APP_SETTINGS); frames(3);
             int sec_now = app_settings_section();
-            for (int i = sec_now; i < 8; i++) tap(3);        /* DOWN: Bluetooth */
-            for (int i = sec_now; i > 8; i--) tap(2);
+            for (int i = sec_now; i < 9; i++) tap(3);        /* DOWN: Bluetooth */
+            for (int i = sec_now; i > 9; i--) tap(2);
             tap(13);                                          /* A: rows */
             WAIT_FOR(bt_state() == BT_ON);
             tap(3); tap(3); tap(3); tap(13);                  /* DOWN x3: Find devices..., A */
@@ -3660,7 +4070,7 @@ int main(int argc, char **argv)
             for (int i = 0; i < 7; i++) tap(2);               /* UP x7: Sound */
             tap(13); frames(3);                               /* A: rows */
             for (int i = 0; i < 100 && !strstr(app_settings_row_value(2), "playing"); i++) frames(1);
-            check(app_settings_section() == 1 && strstr(app_settings_row_value(2), "WH-1000XM4 (playing)") &&
+            check(app_settings_section() == 2 && strstr(app_settings_row_value(2), "WH-1000XM4 (playing)") &&
                   strstr(app_settings_row_value(1), "Off (Bluetooth plays)"),
                   "Sound: Output 'WH-1000XM4 (playing)', Speaker 'Off (Bluetooth plays)'");
             check(strstr(app_settings_bt_note(), "The sound plays on WH-1000XM4") && strstr(app_settings_bt_note(), "the speaker plays again"),
@@ -4642,7 +5052,7 @@ int main(int argc, char **argv)
                 /* no Games app yet: no Emulators page in Settings */
                 ui_open_app(APP_SETTINGS); frames(3);
                 for (int k = 0; k < 16; k++) tap(3);          /* DOWN to the last section */
-                check(app_settings_section() == 12 && !nzapps_games_app(NULL),
+                check(app_settings_section() == 13 && !nzapps_games_app(NULL),
                       "NZEUS apps: without the Games app, Settings has no Emulators page (the last section is Power)");
                 tap(14); frames(3);
 
@@ -4754,7 +5164,7 @@ int main(int argc, char **argv)
                 /* the Settings "Emulators" page, and its button: the Games app's own settings */
                 ui_open_app(APP_SETTINGS); frames(3);
                 for (int k = 0; k < 16; k++) tap(3);          /* DOWN to the last section */
-                check(app_settings_section() == 13 && strstr(app_settings_row_value(0), "Games 0.1") &&
+                check(app_settings_section() == 14 && strstr(app_settings_row_value(0), "Games 0.1") &&
                       strstr(app_settings_row_value(2), "nzeus/games/roms"),
                       "NZEUS apps: with the Games app, Settings has an Emulators page (its name, where the games go)");
                 save("core_settings_games");
@@ -4906,7 +5316,7 @@ int main(int argc, char **argv)
                 file_put(home, "");
                 ui_open_app(APP_SETTINGS); frames(3);
                 for (int k = 0; k < 16; k++) tap(3);
-                check(nzapps_games_app(NULL) == 0 && app_settings_section() == 12 &&
+                check(nzapps_games_app(NULL) == 0 && app_settings_section() == 13 &&
                       access("/tmp/fake_sd/nzeus/games/roms/psx/Game One.cue", F_OK) == 0,
                       "NZEUS apps: the Games app removed -> no Emulators page in Settings; the user's games are still there");
                 tap(14); frames(3);
@@ -5561,9 +5971,9 @@ int main(int argc, char **argv)
             fclose(uf);
         }
         ui_open_app(APP_SETTINGS); frames(3);
-        for (int i = 0; i < 9; i++) tap(3);              /* DOWN x9: USB */
+        for (int i = 0; i < 10; i++) tap(3);              /* DOWN x10: USB */
         WAIT_FOR(usbmode_state() == USBM_HOST);
-        check(app_settings_section() == 9 && usbmode_state() == USBM_HOST && !strcmp(usbmode_line(), "Devices: 0 plugged in"),
+        check(app_settings_section() == 10 && usbmode_state() == USBM_HOST && !strcmp(usbmode_line(), "Devices: 0 plugged in"),
               "USB: Settings has a USB section; it says Devices, nothing plugged in");
         frames(20);
         check(strstr(app_settings_bt_note(), "plug in the OTG adapter") && strstr(app_settings_bt_note(), "NEVER plug the PC in now") &&
@@ -5669,9 +6079,9 @@ int main(int argc, char **argv)
         if (tf) { fputs("  sl  local_address rem_address   st tx_queue rx_queue\n"
                         "   0: 0100007F:1F90 00000000:0000 0A 00000000:00000000\n", tf); fclose(tf); }   /* (port 8080 only) */
         ui_open_app(APP_SETTINGS); frames(3);
-        for (int i = 0; i < 10; i++) tap(3);             /* DOWN x10: Remote access */
+        for (int i = 0; i < 11; i++) tap(3);             /* DOWN x11: Remote access */
         frames(3);
-        check(app_settings_section() == 10 && !strcmp(app_settings_row_value(0), "off") &&
+        check(app_settings_section() == 11 && !strcmp(app_settings_row_value(0), "off") &&
               !strcmp(app_settings_row_value(1), "Cable: root@192.168.77.1   Wi-Fi: root@192.168.1.57") &&
               !strcmp(app_settings_row_value(2), "/root/.ssh/authorized_keys"),
               "Remote access: SSH server off (nothing on port 22), where to log in (cable + the Wi-Fi address), the keys file");
@@ -6854,13 +7264,13 @@ int main(int argc, char **argv)
               "Desktop menu: Wallpaper style goes through the 5 looks and back (saved by name)");
 
         /* the tray: Wi-Fi, Bluetooth, volume, battery, clock */
-        static const char *const tray_says[TRAY_COUNT] = { "Wi-Fi: ", "Bluetooth: ", "Volume: no sound device here", "Battery: ", "" };
+        static const char *const tray_says[TRAY_TURBO] = { "Wi-Fi: ", "Bluetooth: ", "Volume: no sound device here", "Battery: ", "" };   /* (the Turbo rocket: its own tests) */
         int tray_ok = 1;
         batt_clock = hw_now(); battery_reading(151, 0);     /* a battery (48 %): its tray item is shown only when known */
         frames(70);                                         /* (the status bar is redrawn once a second) */
         lv_area_t tb;
         lv_obj_get_coords(desktop_tray_item(TRAY_WIFI), &tb);
-        for (int i = 0; i < TRAY_COUNT; i++) {
+        for (int i = 0; i < TRAY_TURBO; i++) {
             lv_obj_get_coords(desktop_tray_item(i), &a);
             int on_bar = a.y1 >= NZ_H - 34 && a.y2 < NZ_H && a.x1 >= tb.x1 && a.x2 < NZ_W;
             CLICK_ON(desktop_tray_item(i));
@@ -8394,7 +8804,7 @@ int main(int argc, char **argv)
     check(theme_index() == TH_ORIGINAL && frame[300 * NZ_W + 600] == px_before, "LEFT goes back to Original");
     check(frame[100 * NZ_W + 400] == frame[101 * NZ_W + 400], "Original has no scanlines");
     tap(14);                                         /* B: back to the sections */
-    tap(3); tap(3); tap(3);                          /* DOWN x3: Date & time */
+    tap(3); tap(3); tap(3); tap(3);                          /* DOWN x4: Date & time */
     tap(13); frames(2);                              /* A: its rows (Now) */
     {
         time_t t0 = hw_now();
@@ -8410,7 +8820,7 @@ int main(int argc, char **argv)
         struct tm d3 = *localtime(&t3);
         save("core_settings_date");
         theme_set(TH_AMBER_CRT); frames(3); save("core_settings_date_crt"); theme_set(TH_ORIGINAL); frames(2);
-        check(app_settings_section() == 3 && t1 - t0 >= 86400 && t1 - t0 <= 86405, "Settings > Date & time: RIGHT on Day = the next day");
+        check(app_settings_section() == 4 && t1 - t0 >= 86400 && t1 - t0 <= 86405, "Settings > Date & time: RIGHT on Day = the next day");
         check(saved1 >= t1 - 2 && saved1 <= t1, "Settings > Date & time: a new date is saved to clock.txt at once");
         check(d2.tm_mon == (d1.tm_mon + 1) % 12 && d2.tm_mday == d1.tm_mday && d3.tm_year == d2.tm_year + 1 && d3.tm_mon == d2.tm_mon,
               "Settings > Date & time: Month and Year rows change the date");
@@ -8422,7 +8832,7 @@ int main(int argc, char **argv)
     }
     tap(14);                                         /* B: back to the sections */
     tap(3); tap(3); tap(3);                          /* DOWN x3: Startup */
-    check(app_settings_section() == 6 && !app_settings_in_panel(), "the D-pad moves through the sections");
+    check(app_settings_section() == 7 && !app_settings_in_panel(), "the D-pad moves through the sections");
     tap(13); frames(2);                              /* A: rows ("Start in"; no game menu on this system) */
     check(!popup_label(lv_scr_act(), "Open the game menu", 12) && strstr(app_settings_row_value(0), "Home screen"),
           "Settings > Startup: only 'Start in' (Home screen) - no game menu on this system");

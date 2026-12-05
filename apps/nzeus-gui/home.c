@@ -32,6 +32,8 @@
 #include "ui.h"
 #include "settings.h"
 #include "console_conf.h"
+#include "hw.h"
+#include "topbar.h"
 
 #define BAR_H   30
 #define HINT_H  28
@@ -69,9 +71,33 @@ static lv_obj_t *home_scr;          /* the screen Home is on */
 static lv_obj_t *tiles[TILE_COUNT]; /* the tiles of the page shown (NULL = no tile there) */
 static lv_obj_t *dots;              /* the row of page dots */
 static lv_obj_t *hint_bar;          /* the bar at the bottom (button hints) */
-static lv_obj_t *bar_name;          /* "NZEUS Deck" on the status bar */
-static lv_obj_t *status_right;      /* Wi-Fi, battery, clock */
-static lv_obj_t *badge;             /* e.g. "CLAUDE" while Claude can reach the console */
+/* The status bar: Home's own (bars[0]) and the copy Settings > Top bar draws while it is open (bars[1], so
+ * the changes can be seen as they are made). V is the one being drawn; the names below are its parts. */
+typedef struct {
+    lv_obj_t *name;        /* "NZEUS Deck" */
+    lv_obj_t *clock;       /* the clock (and the date before it) */
+    lv_obj_t *net;         /* the Wi-Fi sign */
+    lv_obj_t *usb;         /* the USB sign: a PC is connected */
+    lv_obj_t *icon;        /* the battery picture (frame, nub, bars) */
+    lv_obj_t *fill[4];     /* its fill: 4 bars, or (percent mode) only [0] as one proportional bar */
+    lv_obj_t *pct;         /* "78%", beside the picture in percent mode */
+    lv_obj_t *rocket;      /* Turbo mode's rocket */
+    lv_obj_t *badge;       /* e.g. "CLAUDE" while Claude can reach the console (Home's bar only) */
+    int preview;           /* the copy in Settings: shows every item as if it were there */
+} BarView;
+static BarView bars[2], *V = &bars[0];
+#define bar_name (V->name)
+#define bar_clock (V->clock)
+#define bar_net (V->net)
+#define bar_usb (V->usb)
+#define batt_icon (V->icon)
+#define batt_fill (V->fill)
+#define batt_pct (V->pct)
+#define bar_rocket (V->rocket)
+#define bar_badge (V->badge)
+static int turbo_state = -1;
+/* what the bar shows now: kept so a change in Settings > Top bar can lay it out again at once */
+static struct { char clock[16]; int battery, wifi, usb; } shown = { "--:--", -1, 0, 0 };
 static int page;                    /* the page shown: 0 = page 1 */
 static int selected;                /* index of the selected tile on that page */
 static int drawn_pack = -1;         /* the icon pack the tiles were drawn with */
@@ -454,7 +480,7 @@ int home_battery_level(int battery_percent)
 }
 
 /* "<battery sign> 48%" (+ a lightning sign while charging), or the sign alone when the
- * battery is shown as bars; "" when unknown. Shared with the desktop's tray. */
+ * battery is shown as bars; "" when unknown. The desktop's tray uses it as it is. */
 void home_battery_text(char *out, size_t n, int battery_percent, int is_charging)
 {
     /* battery symbol: empty / 1 quarter / half / 3 quarters / full */
@@ -466,28 +492,315 @@ void home_battery_text(char *out, size_t n, int battery_percent, int is_charging
     else snprintf(out, n, "%s%s %d%%", is_charging ? LV_SYMBOL_CHARGE " " : "", bat, battery_percent);
 }
 
+/* The Home bar draws the battery as a picture (set_battery_icon) and keeps only the number as
+ * text: "48%" (+ a lightning sign while charging), "" in bars mode or when unknown. */
+static void battery_number_text(char *out, size_t n, int battery_percent, int is_charging)
+{
+    if (battery_percent < 0 || home_battery_bars()) { out[0] = 0; return; }
+    snprintf(out, n, "%s%d%%", is_charging ? LV_SYMBOL_CHARGE " " : "", battery_percent);
+}
+
+#define BATT_W 26
+#define BATT_H 14
+
+static lv_obj_t *plain_box(lv_obj_t *parent, int w, int h)
+{
+    lv_obj_t *o = lv_obj_create(parent);
+    lv_obj_remove_style_all(o);
+    lv_obj_set_size(o, w, h);
+    lv_obj_clear_flag(o, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+    return o;
+}
+
+static void make_battery_icon(lv_obj_t *bar)
+{
+    batt_icon = plain_box(bar, BATT_W + 3, BATT_H);
+    lv_obj_t *body = plain_box(batt_icon, BATT_W, BATT_H);
+    lv_obj_set_style_border_width(body, 2, 0);
+    lv_obj_set_style_radius(body, 3, 0);
+    lv_obj_t *nub = plain_box(batt_icon, 3, BATT_H - 8);
+    lv_obj_set_pos(nub, BATT_W, 4);
+    lv_obj_set_style_bg_opa(nub, LV_OPA_COVER, 0);
+    for (int i = 0; i < 4; i++) {
+        batt_fill[i] = plain_box(batt_icon, 4, BATT_H - 8);
+        lv_obj_set_pos(batt_fill[i], 4 + i * 5, 4);
+        lv_obj_set_style_bg_opa(batt_fill[i], LV_OPA_COVER, 0);
+    }
+    batt_pct = th_label(bar, "", TS_TEXT);
+    lv_obj_add_flag(batt_icon, LV_OBJ_FLAG_HIDDEN);
+}
+
+/* frame, nub and fill in one colour: the text colour; green while charging, red when nearly empty */
+static void set_battery_icon(int battery_percent, int is_charging)
+{
+    if (!batt_icon) return;
+    if (battery_percent < 0) { lv_obj_add_flag(batt_icon, LV_OBJ_FLAG_HIDDEN); return; }
+    lv_color_t c = is_charging ? th_color(0x3ddc84) : battery_percent <= 15 ? th_color(0xff5252)
+                                                      : lv_obj_get_style_text_color(bar_clock, LV_PART_MAIN);
+    lv_obj_set_style_border_color(lv_obj_get_child(batt_icon, 0), c, 0);
+    lv_obj_set_style_bg_color(lv_obj_get_child(batt_icon, 1), c, 0);
+    int bars = home_battery_bars(), n = home_battery_level(battery_percent);
+    for (int i = 0; i < 4; i++) {
+        lv_obj_set_style_bg_color(batt_fill[i], c, 0);
+        if (bars) { lv_obj_set_width(batt_fill[i], 4); lv_obj_set_x(batt_fill[i], 4 + i * 5); }
+        if (bars ? i < n : i == 0) lv_obj_clear_flag(batt_fill[i], LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(batt_fill[i], LV_OBJ_FLAG_HIDDEN);
+    }
+    if (!bars) {                                       /* percent mode: one bar, as long as the charge */
+        int w = (BATT_W - 8) * battery_percent / 100;
+        lv_obj_set_width(batt_fill[0], w < 1 && battery_percent > 0 ? 1 : w);
+        lv_obj_set_x(batt_fill[0], 4);
+        if (w < 1 && battery_percent == 0) lv_obj_add_flag(batt_fill[0], LV_OBJ_FLAG_HIDDEN);
+    }
+    lv_obj_clear_flag(batt_icon, LV_OBJ_FLAG_HIDDEN);
+}
+
+/* ---- the bar's layout (Settings > Top bar) ----
+ * The items sit in a row at the end of the bar, in the order topbar_order() gives: the first
+ * one at the very end. The name "NZEUS Deck" is at the start, in the middle, at the end (then
+ * the items sit beside it) or hidden. Arabic mirrors everything. Every item has one or two
+ * objects (the battery: the picture and the number). */
+#define BAR_EDGE 14             /* from the end of the bar to the first item (and the name) */
+#define BAR_GAP 14              /* between two items */
+#define BAR_PART_GAP 6          /* inside the battery: the picture and its number */
+
+static int item_visible(int item)
+{
+    if (V->preview)         /* Settings > Top bar: every item that is switched on, as if it were there */
+        switch (item) {
+        case TB_CLOCK: return 1;
+        case TB_NETWORK: return topbar_network() != TB_NET_OFF;
+        case TB_USB: return topbar_usb();
+        case TB_BATTERY: return 1;
+        case TB_TURBO: return topbar_turbo() != TB_TURBO_OFF && hw_turbo_supported();
+        }
+    switch (item) {
+    case TB_CLOCK: return 1;
+    case TB_NETWORK: return topbar_network() == TB_NET_ALWAYS || (topbar_network() == TB_NET_CONNECTED && shown.wifi);
+    case TB_USB: return topbar_usb() && shown.usb;
+    case TB_BATTERY: return shown.battery >= 0;
+    case TB_TURBO: return turbo_state >= 0 && topbar_turbo() != TB_TURBO_OFF;
+    }
+    return 0;
+}
+
+/* the objects of an item, the one nearest the end of the bar first */
+static int item_objs(int item, lv_obj_t *out[2])
+{
+    switch (item) {
+    case TB_CLOCK: out[0] = bar_clock; return 1;
+    case TB_NETWORK: out[0] = bar_net; return 1;
+    case TB_USB: out[0] = bar_usb; return 1;
+    case TB_TURBO: out[0] = bar_rocket; return 1;
+    case TB_BATTERY:
+        out[0] = batt_pct; out[1] = batt_icon;
+        return batt_pct && lv_label_get_text(batt_pct)[0] ? 2 : 1;      /* (bars mode: the picture alone) */
+    }
+    return 0;
+}
+
+/* The rocket picture has transparent edges (the drawn part is 13 of its 20 pixels, 4 on the left and 3 on the
+ * right); the text and the other signs fill their boxes. */
+static void bearings(lv_obj_t *o, int *left, int *right)
+{
+    *left = *right = 0;
+    if (o == bar_rocket) { *left = 4; *right = 3; }
+}
+
+static void place_end(lv_obj_t *o, int off, int rtl)
+{
+    lv_obj_align(o, rtl ? LV_ALIGN_LEFT_MID : LV_ALIGN_RIGHT_MID, rtl ? off : -off, 0);
+}
+
+static void layout_bar(void)
+{
+    if (!bar_clock || !bar_name) return;
+    int rtl = i18n_rtl(), title = topbar_title(), order[TB_ITEMS], off = BAR_EDGE;
+    int name_at_end = (title == TB_TITLE_RIGHT) != (rtl != 0);       /* the name on the physical right? */
+
+    lv_obj_update_layout(bar_name);
+    if (title == TB_TITLE_OFF) lv_obj_add_flag(bar_name, LV_OBJ_FLAG_HIDDEN);
+    else {
+        lv_obj_clear_flag(bar_name, LV_OBJ_FLAG_HIDDEN);
+        if (title == TB_TITLE_CENTER) lv_obj_align(bar_name, LV_ALIGN_CENTER, 0, 0);
+        else lv_obj_align(bar_name, name_at_end ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, name_at_end ? -BAR_EDGE : BAR_EDGE, 0);
+    }
+    /* "CLAUDE" next to the name (towards the middle of the bar) */
+    if (!bar_badge) ;
+    else if (title == TB_TITLE_OFF) lv_obj_align(bar_badge, name_at_end ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, name_at_end ? -BAR_EDGE : BAR_EDGE, 0);
+    else lv_obj_align_to(bar_badge, bar_name, name_at_end ? LV_ALIGN_OUT_LEFT_MID : LV_ALIGN_OUT_RIGHT_MID, name_at_end ? -BAR_GAP : BAR_GAP, 0);
+    /* the items start beside the name when it is at the same end of the bar (RTL: the end is the left) */
+    int items_at_end_physical_right = !rtl;
+    if (title != TB_TITLE_OFF && title != TB_TITLE_CENTER && name_at_end == items_at_end_physical_right)
+        off += lv_obj_get_width(bar_name) + BAR_GAP * 2;
+    topbar_order(order);
+    for (int i = 0; i < TB_ITEMS; i++) {
+        lv_obj_t *o[2];
+        int n = item_objs(order[i], o);
+        if (!item_visible(order[i])) {
+            for (int k = 0; k < n; k++) lv_obj_add_flag(o[k], LV_OBJ_FLAG_HIDDEN);
+            continue;
+        }
+        for (int k = 0; k < n; k++) {
+            int bl, br;                             /* the empty edges of the picture: the gaps count from what is seen */
+            lv_obj_clear_flag(o[k], LV_OBJ_FLAG_HIDDEN);
+            lv_obj_update_layout(o[k]);
+            bearings(o[k], &bl, &br);
+            place_end(o[k], off - (rtl ? bl : br), rtl);
+            off += lv_obj_get_width(o[k]) - bl - br + (k + 1 < n ? BAR_PART_GAP : BAR_GAP);
+        }
+    }
+    if (batt_pct && lv_label_get_text(batt_pct)[0] == 0) lv_obj_add_flag(batt_pct, LV_OBJ_FLAG_HIDDEN);
+    if (batt_icon && shown.battery < 0) lv_obj_add_flag(batt_icon, LV_OBJ_FLAG_HIDDEN);
+}
+
+/* green = ready, red = needs a restart (the same on every theme: a status, not decoration);
+ * "static" in Settings > Top bar: the theme's text colour whatever the state */
+lv_color_t home_turbo_color(int state)
+{
+    if (topbar_turbo() == TB_TURBO_STATIC) return th_color(theme()->text);
+    return th_color(state > 0 ? 0x3ddc84 : 0xff5252);
+}
+
+/* the rocket's state: the real one; in the Settings copy, green when this console is not in Turbo now */
+static int rocket_state(void) { return V->preview && turbo_state < 0 ? 1 : turbo_state; }
+
+static void apply_turbo(void)
+{
+    if (!bar_rocket) return;
+    lv_obj_set_style_img_recolor(bar_rocket, home_turbo_color(rocket_state()), 0);
+    lv_obj_set_style_img_recolor_opa(bar_rocket, LV_OPA_COVER, 0);
+}
+
+int home_turbo_state(void) { return turbo_state; }
+lv_obj_t *home_turbo_obj(void) { return bars[0].rocket; }
+
+/* Everything one bar shows, from the saved settings and what was last reported */
+static void apply_one(void)
+{
+    char text[48], date[24], batt[32];
+    int level = V->preview && shown.battery < 0 ? 100 : shown.battery;
+    if (!bar_clock) return;
+    topbar_format_date(date, sizeof date, hw_now());
+    snprintf(text, sizeof text, "%s%s%s", date, date[0] ? "  " : "", shown.clock);
+    lv_label_set_text(bar_clock, text);
+    lv_label_set_text(bar_net, LV_SYMBOL_WIFI);
+    lv_obj_set_style_text_opa(bar_net, shown.wifi || V->preview ? LV_OPA_COVER : LV_OPA_40, 0);   /* ("always": dim when not connected) */
+    lv_label_set_text(bar_usb, LV_SYMBOL_USB);
+    battery_number_text(batt, sizeof batt, level, charging);
+    if (batt_pct) lv_label_set_text(batt_pct, batt);
+    set_battery_icon(level, charging);
+    apply_turbo();
+    layout_bar();
+}
+
+/* Home's bar, and the one in Settings while it is open */
+static void apply_bar(void)
+{
+    for (int k = 0; k < 2; k++) {
+        V = &bars[k];
+        apply_one();
+    }
+    V = &bars[0];
+}
+
+void home_set_turbo(int state)
+{
+    turbo_state = state;
+    apply_bar();
+}
+
 void home_set_status(const char *clock, int battery_percent, int wifi_on)
 {
-    char text[80], batt[32];
-    home_battery_text(batt, sizeof batt, battery_percent, charging);
-    if (batt[0])
-        snprintf(text, sizeof text, "%s   %s   %s", wifi_on ? LV_SYMBOL_WIFI : "", batt, clock);
-    else
-        snprintf(text, sizeof text, "%s   %s", wifi_on ? LV_SYMBOL_WIFI : "", clock);
-    lv_label_set_text(status_right, text);
+    snprintf(shown.clock, sizeof shown.clock, "%s", clock);
+    shown.battery = battery_percent;
+    shown.wifi = wifi_on;
+    apply_bar();
 }
-const char *home_status_text(void) { return status_right ? lv_label_get_text(status_right) : ""; }
+void home_set_usb(int connected) { if (connected != shown.usb) { shown.usb = connected; apply_bar(); } }
+void home_topbar_refresh(void) { apply_bar(); }
+/* (tests) where an item is on the bar: its left edge in pixels, -1 when it is not shown */
+int home_topbar_x(int item)
+{
+    lv_obj_t *o[2];
+    int n = item_objs(item, o), left = -1;
+    if (!bar_clock || !item_visible(item)) return -1;
+    lv_obj_update_layout(bar_clock);
+    for (int k = 0; k < n; k++) {
+        int x = lv_obj_get_x(o[k]);
+        if (left < 0 || x < left) left = x;
+    }
+    return left;
+}
+int home_topbar_right(int item)                  /* (tests) an item's right edge, -1 = not shown */
+{
+    lv_obj_t *o[2];
+    int n = item_objs(item, o), right = -1;
+    if (!bar_clock || !item_visible(item)) return -1;
+    lv_obj_update_layout(bar_clock);
+    for (int k = 0; k < n; k++) {
+        int r = lv_obj_get_x(o[k]) + lv_obj_get_width(o[k]);
+        if (r > right) right = r;
+    }
+    return right;
+}
+/* (tests) the copy of the bar in Settings > Top bar: its name's left edge (-1 = no copy / hidden), an item's left edge */
+int home_preview_title_x(void)
+{
+    int x = -1;
+    if (!bars[1].name || lv_obj_has_flag(bars[1].name, LV_OBJ_FLAG_HIDDEN)) return -1;
+    lv_obj_update_layout(bars[1].name);
+    x = lv_obj_get_x(bars[1].name);
+    return x;
+}
+int home_preview_x(int item)
+{
+    int x;
+    if (!bars[1].clock) return -1;
+    V = &bars[1];
+    x = home_topbar_x(item);
+    V = &bars[0];
+    return x;
+}
+int home_preview_right(int item)
+{
+    int r;
+    if (!bars[1].clock) return -1;
+    V = &bars[1];
+    r = home_topbar_right(item);
+    V = &bars[0];
+    return r;
+}
+const char *home_preview_clock(void) { return bars[1].clock ? lv_label_get_text(bars[1].clock) : ""; }
+int home_title_x(void)
+{
+    if (!bar_name || lv_obj_has_flag(bar_name, LV_OBJ_FLAG_HIDDEN)) return -1;
+    lv_obj_update_layout(bar_name);
+    return lv_obj_get_x(bar_name);
+}
+int home_title_width(void) { return bar_name ? lv_obj_get_width(bar_name) : 0; }
+int home_net_dimmed(void) { return bar_net && lv_obj_get_style_text_opa(bar_net, 0) < LV_OPA_COVER; }
+/* (tests) the battery picture: shown?, how many of its bars are lit, and the number next to it */
+int home_battery_icon_shown(void) { return batt_icon && !lv_obj_has_flag(batt_icon, LV_OBJ_FLAG_HIDDEN); }
+int home_battery_icon_bars(void)
+{
+    int n = 0;
+    for (int i = 0; i < 4; i++) if (batt_fill[i] && !lv_obj_has_flag(batt_fill[i], LV_OBJ_FLAG_HIDDEN)) n++;
+    return n;
+}
+const char *home_battery_number(void) { return batt_pct ? lv_label_get_text(batt_pct) : ""; }
+const char *home_status_text(void) { return bar_clock ? lv_label_get_text(bar_clock) : ""; }
 
 void home_set_badge(const char *text)
 {
-    if (!badge) return;
-    if (text) { lv_label_set_text(badge, text); lv_obj_clear_flag(badge, LV_OBJ_FLAG_HIDDEN); }
-    else lv_obj_add_flag(badge, LV_OBJ_FLAG_HIDDEN);
+    if (!bar_badge) return;
+    if (text) { lv_label_set_text(bar_badge, text); lv_obj_clear_flag(bar_badge, LV_OBJ_FLAG_HIDDEN); }
+    else lv_obj_add_flag(bar_badge, LV_OBJ_FLAG_HIDDEN);
 }
 
 const char *home_badge_text(void)                    /* the badge's text, "" when hidden (tests) */
 {
-    return badge && !lv_obj_has_flag(badge, LV_OBJ_FLAG_HIDDEN) ? lv_label_get_text(badge) : "";
+    return bar_badge && !lv_obj_has_flag(bar_badge, LV_OBJ_FLAG_HIDDEN) ? lv_label_get_text(bar_badge) : "";
 }
 
 /* the hint bar's row: which buttons do what (in the language in use) */
@@ -501,14 +814,47 @@ static void show_hints(void)
 lv_obj_t *home_hint_row(void) { return hint_bar ? lv_obj_get_child(hint_bar, 0) : NULL; }   /* (tests) */
 lv_obj_t *home_tile_obj(int i) { return i >= 0 && i < TILE_COUNT ? tiles[i] : NULL; }      /* (tests) */
 
+/* the parts of a bar made in BAR (Home's own, or the copy in Settings) */
+static void build_bar(BarView *v, lv_obj_t *bar, int preview)
+{
+    memset(v, 0, sizeof *v);
+    V = v;
+    v->preview = preview;
+    bar_name = th_label(bar, "NZEUS Deck", TS_TITLE);
+    bar_clock = th_label(bar, "", TS_TEXT);
+    bar_net = th_label(bar, "", TS_TEXT);
+    bar_usb = th_label(bar, "", TS_TEXT);
+    make_battery_icon(bar);
+    bar_rocket = lv_img_create(bar);                          /* (Turbo mode; shown by home_set_turbo) */
+    lv_img_set_src(bar_rocket, icon_get(ICON_ROCKET, 20));
+    lv_obj_add_flag(bar_rocket, LV_OBJ_FLAG_HIDDEN);
+    if (!preview) {
+        bar_badge = th_label(bar, "", TS_KEYCAP);
+        th_add(bar_badge, TS_BTN_ACCENT);
+        lv_obj_add_flag(bar_badge, LV_OBJ_FLAG_HIDDEN);
+    }
+    V = &bars[0];
+}
+
+/* Settings > Top bar: a copy of the bar inside PARENT that follows the settings as they are changed.
+ * home_bar_preview_forget() before the objects are deleted. */
+lv_obj_t *home_bar_preview(lv_obj_t *parent)
+{
+    lv_obj_t *bar = th_box(parent, TS_BAR);
+    lv_obj_set_size(bar, LV_PCT(100), BAR_H);
+    lv_obj_clear_flag(bar, LV_OBJ_FLAG_SCROLLABLE);
+    build_bar(&bars[1], bar, 1);
+    lv_obj_update_layout(bar);
+    apply_bar();
+    return bar;
+}
+void home_bar_preview_forget(void) { memset(&bars[1], 0, sizeof bars[1]); }
+
 /* the status bar's three parts: "NZEUS Deck" on the left, Wi-Fi, battery and
  * clock on the right. Arabic: mirrored (the name on the right) */
 static void place_status_bar(void)
 {
-    int rtl = i18n_rtl();
-    lv_obj_align(bar_name, rtl ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, rtl ? -12 : 12, 0);
-    lv_obj_align(status_right, rtl ? LV_ALIGN_LEFT_MID : LV_ALIGN_RIGHT_MID, rtl ? 12 : -12, 0);
-    lv_obj_align(badge, rtl ? LV_ALIGN_RIGHT_MID : LV_ALIGN_LEFT_MID, rtl ? -80 : 80, 0);
+    layout_bar();
 }
 
 /* The language changed (or, in Arabic, the theme): the tiles' names and the hints
@@ -569,13 +915,10 @@ void home_create(void)
     /* status bar */
     lv_obj_t *bar = th_box(scr, TS_BAR);
     lv_obj_set_size(bar, 640, BAR_H);
-    bar_name = th_label(bar, "NZEUS Deck", TS_TITLE);
-    status_right = th_label(bar, "", TS_TEXT);
-    home_set_status("--:--", -1, 0);
-    badge = th_label(bar, "", TS_KEYCAP);
-    th_add(badge, TS_BTN_ACCENT);
-    lv_obj_add_flag(badge, LV_OBJ_FLAG_HIDDEN);
+    build_bar(&bars[0], bar, 0);
+    apply_bar();                              /* (the screen may be built again: show what we know) */
     place_status_bar();                       /* (Arabic: mirrored) */
+    home_set_turbo(turbo_state);              /* (the screen was built again: show the state we have) */
 
     /* the page dots, in the gap between the grid and the hint bar */
     dots = lv_obj_create(scr);
