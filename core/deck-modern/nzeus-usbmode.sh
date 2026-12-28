@@ -15,8 +15,8 @@
 # The last line printed is what the Deck shows ("ERROR: ..." = a problem).
 #
 # SAFETY: host mode puts 5 V on the port. Never plug the PC in while in
-# Devices mode. Before switching, this refuses while the PC is still sending
-# network packets on usb0 (the only sign of a PC this port can give).
+# Devices mode. Refuse if usb0 has incoming packets. On RK3326 also check
+# the USB controller's state, including when a connected PC is suspended.
 # Works with dash and BusyBox ash. NZ_* variables: PC tests only.
 LIB=${NZ_USBHOST_LIB:-/usr/local/lib/nzeus/usbhost}
 # The USB role switch's name: /etc/nzeus/console.conf "usb_role_switch" (e.g. the
@@ -30,6 +30,7 @@ UDCDIR=${NZ_UDCDIR:-/sys/class/udc}
 USBDEV=${NZ_USBDEV:-/sys/bus/usb/devices}
 NET=${NZ_SYSNET:-/sys/class/net}
 HERE=$(cd "$(dirname "$0")" && pwd)
+WIFI_DIR=${NZ_DECK_DIR:-/tmp/nzeus-data/nzeus}/wifi
 WAIT=${NZ_SWITCH_WAIT:-25}
 MTP=${NZ_USBMTP:-/usr/local/lib/nzeus/usbmtp/usb-mtp.sh}
 
@@ -96,12 +97,33 @@ wait_state() {   # wait_state PATTERN: until the trial's state matches (or WAIT 
     return 1
 }
 
+# Remember the user's last successful choice, never permission to power USB.
+remember_role() {
+    test "$RSW" = ff300000.usb-role-switch || return 0
+    if test "$1" = host; then
+        mkdir -p "$WIFI_DIR" && touch "$WIFI_DIR/ask-devices"
+    else
+        rm -f "$WIFI_DIR/ask-devices"
+    fi
+}
+
 do_host() {
     test -e "$SW/role" || { echo "ERROR: this kernel has no USB host mode"; return 1; }
     test "$(role)" = host && { echo "Already in Devices mode"; return 0; }
     if pc_talking; then
         echo "ERROR: the PC is still connected (it is sending data). Unplug the PC cable first."
         return 1
+    fi
+    # A connected PC can be quiet or suspended. Recheck at the actual switch,
+    # including when the user has just accepted the Wi-Fi startup prompt.
+    if test "$RSW" = ff300000.usb-role-switch; then
+        for f in "$UDCDIR"/*/state; do
+            test -r "$f" || continue
+            case "$(cat "$f" 2>/dev/null)" in
+                'not attached') ;;
+                *) echo "ERROR: unplug the PC cable before enabling Devices mode."; return 1 ;;
+            esac
+        done
     fi
     # the trial waits for "FN held 2 s"; this press in the Deck is that answer
     out=$(NZ_FN_WATCH="sh $HERE/flag-now.sh" NZ_UNPLUG_WAIT=30 sh "$LIB/usb-host-trial.sh" 300 2>&1)
@@ -116,6 +138,7 @@ do_host() {
     sh "$LIB/usb-host-confirm.sh" > /dev/null 2>&1 ||
         { echo "ERROR: Devices mode is on but could not be kept: it switches back in 5 min"; return 1; }
     # Wi-Fi: join a saved network by itself once the dongle is there (unless switched off)
+    remember_role host
     setsid sh "$HERE/wifi-auto.sh" > /tmp/nzeus-wifi-auto.log 2>&1 < /dev/null &
     echo "Devices mode on: plug in the OTG adapter. Never plug the PC in now."
     return 0
@@ -141,6 +164,7 @@ do_pc() {
     while test "$(role)" != device && test "$n" -lt "$WAIT"; do sleep 1; n=$((n + 1)); done
     test "$(role)" = device || { echo "ERROR: still in Devices mode: hold power 3 s (off), start again"; return 1; }
     wait_state device || true
+    remember_role device
     echo "PC mode: unplug the OTG adapter, then plug the PC in"
     return 0
 }

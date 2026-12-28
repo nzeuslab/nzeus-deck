@@ -4,11 +4,52 @@
 #include <string.h>
 #include <unistd.h>
 #include "bgjob.h"
+#include "console_conf.h"
+#include "hw.h"
+#include "i18n.h"
+#include "nzui.h"
+#include "ui.h"
+#include "wifi.h"
 #include "nzeus_tick.h"
 #include "settings.h"
 #include "usbmode.h"
 
 #define USB_SH NZ_DIR "/bin/nzeus-usbmode.sh"
+
+static int joining_at_start;
+
+static void startup_answer(int yes, void *ctx)
+{
+    (void)ctx;
+    if (!yes) return;
+    if (hw_usb_pc_connected() || usbmode_switch(0) != 0) {
+        ui_toast("Check the USB cable and try Settings > USB.");
+        return;
+    }
+    joining_at_start = 1;
+    ui_toast("Switching to Devices...");
+}
+
+void usbmode_offer_wifi(void)
+{
+    char saved[1][33];
+    if (strcmp(console_conf_get("usb_role_switch", ""), "ff300000.usb-role-switch") ||
+        access(NZ_DIR "/wifi/ask-devices", F_OK) || !access(NZ_DIR "/wifi/autojoin-off", F_OK) ||
+        access(USB_SH, R_OK) || !wifi_saved_list(saved, 1) || hw_usb_pc_connected() ||
+        nzui_active()) return;
+    nz_confirm(tr("Reconnect Wi-Fi? Unplug the PC cable FIRST. Devices mode powers the USB port. Only choose Yes with the cable unplugged."),
+               startup_answer, NULL);
+}
+
+void usbmode_poll_startup(void)
+{
+    if (!joining_at_start) return;
+    usbmode_poll();
+    int st = usbmode_state();
+    if (st == USBM_SWITCHING || st == USBM_CHECKING) return;
+    joining_at_start = 0;
+    if (st != USBM_HOST) ui_toast("Check the USB cable and try Settings > USB.");
+}
 
 static BgJob st_job, sw_job;                    /* "status" every 3 s; a switch */
 static int state = USBM_CHECKING, ask_now = 1;

@@ -109,6 +109,13 @@ follow [the checklist](../docs/APP-STORE-CONSOLE-CHECKLIST.md).
   checked with Debian's own SBC decoder); the first console test is still to come.
 - **Connections:** USB networking and SSH from a PC, USB host mode (keyboards,
   sticks, game controllers), and Wi-Fi with an RTL8821CU dongle.
+- **Reconnecting Wi-Fi on RK3326.** Start with the PC cable unplugged. Choose
+  Settings > USB > Devices and join your network. If auto-join is on and you
+  leave the port in Devices mode, Deck will offer to reconnect on the next
+  start. Choose Yes only with the PC cable unplugged. Devices mode supplies
+  power to the port. Choosing No keeps the port in PC mode for this session.
+  To stop the prompt, turn off auto-join or unplug the adapter and switch
+  back to PC connection before shutting down.
 - **Game controllers (new, experimental):** a USB controller (Settings > USB >
   Devices) or a Bluetooth one (Settings > Bluetooth > Find devices) works as the
   console's own buttons everywhere: Home, the apps, full-screen programs and

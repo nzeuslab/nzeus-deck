@@ -23,6 +23,7 @@
 #include "ui.h"
 #include "usbkbd.h"
 #include "usbmouse.h"
+#include "usbmode.h"
 #include "hw.h"
 #include "settings.h"
 #include "audio.h"
@@ -354,6 +355,7 @@ void retro_init(void)
     usbmouse_init(NZ_W, NZ_H);
     usbkbd_init();
     update_status();
+    usbmode_offer_wifi();
 }
 
 void retro_deinit(void)
@@ -371,6 +373,7 @@ void retro_run(void)
 {
     if (input_poll_cb) input_poll_cb();
     if (!quit_requested) { handle_keys(); handle_mouse(); handle_keyboard(); }
+    usbmode_poll_startup();
     update_status();
     battery_off_check();                             /* "Battery empty": switch off when it's time */
     hw_clock_keep(nzeus_tick_ms());                  /* saves the time once a minute */

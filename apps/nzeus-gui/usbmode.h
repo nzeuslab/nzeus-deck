@@ -10,6 +10,8 @@ enum { USBM_CHECKING, USBM_MISSING, USBM_HOST, USBM_PC, USBM_SWITCHING };
 
 void usbmode_poll(void);              /* collects answers; asks "status" every 3 s */
 void usbmode_refresh(void);           /* ask "status" now */
+void usbmode_offer_wifi(void);        /* ask once at startup, never power USB automatically */
+void usbmode_poll_startup(void);      /* collect a confirmed switch even outside Settings */
 int  usbmode_state(void);             /* USBM_* */
 int  usbmode_switch(int to_pc);       /* starts the switch in the background; 0 = started */
 const char *usbmode_line(void);       /* what is going on, in plain words */

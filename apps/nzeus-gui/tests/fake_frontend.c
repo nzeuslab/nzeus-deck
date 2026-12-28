@@ -2074,6 +2074,9 @@ int main(int argc, char **argv)
     retro_set_audio_sample_batch(audio_batch);
     retro_set_input_state(input_state);
     retro_init();
+    /* Capture the restored clock at startup. The power tests below can take
+     * several seconds and deliberately change the simulated time. */
+    time_t restored = hw_now();
     retro_load_game(NULL);
     frames(5);
     {
@@ -2335,7 +2338,6 @@ int main(int argc, char **argv)
         retro_deinit();
         return failures ? 1 : 0;
     }
-    time_t restored = hw_now();
     check(restored >= saved_t && restored <= saved_t + 5, "Clock: it started in 1970 and was set from nzeus/clock.txt (14 March 2026)");
     hw_test_set_now(saved_t + 7200);                 /* a clock that is already later ... */
     check(hw_clock_restore() == 0 && hw_now() >= saved_t + 7200, "Clock: a clock already later than clock.txt is left alone");
@@ -3627,9 +3629,12 @@ int main(int argc, char **argv)
 
         /* the USB sign */
         check(home_topbar_x(TB_USB) > 0, "Top bar: the USB sign is shown while a PC is connected");
-        ui_set_usb(0); frames(1);
+        /* Polling may run during frames(). Keep the simulated port in sync. */
+        file_put("/tmp/fake_power/udc/musb/state", "not attached\n");
+        ui_set_usb(hw_usb_pc_connected()); frames(1);
         check(home_topbar_x(TB_USB) == -1, "Top bar: ... gone when it is unplugged");
-        ui_set_usb(1); settings_set("topbar_usb", "off"); ui_topbar_changed(); frames(1);
+        file_put("/tmp/fake_power/udc/musb/state", "configured\n");
+        ui_set_usb(hw_usb_pc_connected()); settings_set("topbar_usb", "off"); ui_topbar_changed(); frames(1);
         check(home_topbar_x(TB_USB) == -1, "Top bar: USB off hides the sign");
         settings_set("topbar_usb", "on"); ui_topbar_changed(); frames(1);
         {   /* the console's USB device controller: "configured" = a PC has set it up */
@@ -6069,6 +6074,44 @@ int main(int argc, char **argv)
         if (system("mv /tmp/fake_usb/away.sh /tmp/fake_sdcard/nzeus/bin/nzeus-usbmode.sh") != 0) {}
         tap(14); tap(14); frames(3);
         check(apps_focused() == NULL, "USB: B goes back (out of Settings)");
+        /* A saved Wi-Fi network on RK3326 must never power the port unattended. */
+        {
+            const char *old_saved = wifi_saved_file, *old_udc = hw_udc_dir;
+            const char *marker = NZ_DIR "/wifi/ask-devices";
+            const char *disabled = NZ_DIR "/wifi/autojoin-off";
+            wifi_saved_file = "/tmp/fake_usb/networks.conf";
+            hw_udc_dir = "/tmp/fake_usb/udc";
+            if (system("mkdir -p /tmp/fake_sdcard/nzeus/wifi /tmp/fake_usb/udc/port") != 0) return 1;
+            file_put("/tmp/fake_usb/calls", "");
+            file_put("/tmp/fake_usb/udc/port/state", "not attached\n");
+            file_put("/tmp/fake_usb/board.conf", "usb_role_switch = ff300000.usb-role-switch\n");
+            console_conf_clear();
+            console_conf_load("/tmp/fake_usb/board.conf");
+            file_put(wifi_saved_file, "network={\n    ssid=74657374\n}\n");
+            usbmode_offer_wifi();
+            check(!nzui_active(), "Wi-Fi startup: PC mode last time stays quiet");
+            file_put(marker, ""); file_put(disabled, "");
+            usbmode_offer_wifi();
+            check(!nzui_active(), "Wi-Fi startup: respects auto-join off");
+            unlink(disabled);
+            file_put("/tmp/fake_usb/udc/port/state", "configured\n");
+            usbmode_offer_wifi();
+            check(!nzui_active(), "Wi-Fi startup: connected PC stays in PC mode");
+            file_put("/tmp/fake_usb/udc/port/state", "not attached\n");
+            usbmode_offer_wifi(); frames(2);
+            check(nzui_active() && !file_contains("/tmp/fake_usb/calls", "host"),
+                  "Wi-Fi startup: asks before supplying USB power");
+            tap(14); frames(3);
+            check(!nzui_active() && !file_contains("/tmp/fake_usb/calls", "host"),
+                  "Wi-Fi startup: declining never switches USB");
+            usbmode_offer_wifi(); frames(2); tap(13);
+            WAIT_FOR(usbmode_state() == USBM_HOST);
+            check(usbmode_state() == USBM_HOST && file_contains("/tmp/fake_usb/calls", "host"),
+                  "Wi-Fi startup: accepting runs the normal Devices action");
+            unlink(marker);
+            wifi_saved_file = old_saved; hw_udc_dir = old_udc;
+            console_conf_clear();
+        }
         #undef WAIT_FOR
     }
 

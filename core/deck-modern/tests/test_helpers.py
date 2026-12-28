@@ -87,6 +87,51 @@ class Helpers(unittest.TestCase):
             else:
                 subprocess.run(["dash", "-n", str(path)], check=True)
 
+    def test_rk_wifi_prompt_requires_confirmed_devices_and_an_unplugged_pc(self):
+        role = self.root / "roles/ff300000.usb-role-switch/role"
+        cable = self.root / "udc/port/state"
+        state = self.root / "host/state"
+        marker = self.root / "data/wifi/ask-devices"
+        for folder in (role.parent, cable.parent, state.parent):
+            folder.mkdir(parents=True)
+        role.write_text("device\n")
+        conf = self.root / "console.conf"
+        conf.write_text("usb_role_switch = ff300000.usb-role-switch\n")
+        env = dict(self.env, NZ_USBHOST_LIB=str(self.deckbin), NZ_CONSOLE_CONF=str(conf),
+                   NZ_ROLEDIR=str(self.root / "roles"), NZ_UDCDIR=str(self.root / "udc"),
+                   NZ_SYSNET=str(self.root / "net"), NZ_USBDEV=str(self.root / "usb"),
+                   NZ_USBHOST_STATE=str(state.parent), NZ_DECK_DIR=str(self.root / "data"),
+                   NZ_SWITCH_WAIT="1")
+        script = self.deckbin / "nzeus-usbmode.sh"
+        shutil.copyfile(HELPERS / script.name, script)
+        (self.deckbin / "usb-host-trial.sh").write_text(
+            f'echo host > "{role}"\necho host-1 > "{state}"\necho USBHOST_TRIAL_STARTED\n')
+        confirm = self.deckbin / "usb-host-confirm.sh"
+        confirm.write_text("exit 1\n")
+        (self.deckbin / "usb-host-off.sh").write_text(
+            f'echo device > "{role}"\necho device > "{state}"\necho USBHOST_OFF\n')
+        for name in ("wifi-auto.sh", "wifi-join.sh"):
+            (self.deckbin / name).write_text("exit 0\n")
+
+        def switch(mode):
+            return subprocess.run(["dash", str(script), mode], text=True, env=env,
+                                  capture_output=True, timeout=5)
+
+        for status in ("configured", "suspended", "powered", "unknown"):
+            cable.write_text(status + "\n")
+            self.assertIn("ERROR: unplug", switch("host").stdout)
+            self.assertEqual(role.read_text().strip(), "device")
+            self.assertFalse(marker.exists())
+        cable.write_text("not attached\n")
+        self.assertNotEqual(switch("host").returncode, 0)
+        self.assertFalse(marker.exists())
+        role.write_text("device\n")
+        confirm.write_text("exit 0\n")
+        self.assertEqual(switch("host").returncode, 0)
+        self.assertTrue(marker.exists())
+        self.assertEqual(switch("pc").returncode, 0)
+        self.assertFalse(marker.exists())
+
     def test_wifi_autojoin_switches_driver_cd_before_waiting_for_interface(self):
         # The USB dongle starts as a CD drive. It has no wlan0 until switched.
         role = self.root / "roles/ff300000.usb-role-switch/role"
