@@ -802,6 +802,38 @@ static int selftest(const char *out)
     snprintf(what, sizeof what, "idle: %.1f rows copied a picture (of %d) - unchanged rows are skipped", avg, H);
     check(avg < 60, what);
 
+    /* Simulate one display refresh in each pixel format, without a driver.
+     * The kernel's refresh timing still needs a check on the real screen. */
+    uint16_t *sample = calloc(W * H, sizeof *sample);
+    check(sample != NULL, "test frame allocated");
+    if (sample) {
+        sample[0] = 0xf800;
+        sample[W * H - 1] = 0x07e0;
+        for (int depth = 0; depth <= 1; depth++) {
+            fb16 = depth;
+            vsync = 1;
+            first_picture = 1;
+            memset(screen, 0, W * H * sizeof *screen);
+            long before_copy = rows_copied;
+            video(sample, W, H, W * 2);
+            check(pending_top == 0 && rows_copied == before_copy && screen[0] == 0,
+                  "vsync waits for present before copying");
+            if (depth) vsync = 0;  /* main() also flushes when a wait fails */
+            present();
+            present();
+            int last = W * H - 1;
+            int pixels_ok = fb16 ?
+                ((uint16_t *)screen)[0] == sample[0] && ((uint16_t *)screen)[last] == sample[last] :
+                screen[0] == 0xffff0000u && screen[last] == 0xff00ff00u;
+            check(pixels_ok && rows_copied == before_copy + H && pending_top == -1,
+                  fb16 ? "16-bit fallback flushes the pending picture once" :
+                         "32-bit present converts the pending picture once");
+        }
+        pending_src = NULL;
+        fb16 = 0;
+        free(sample);
+    }
+
     stop_core();
     printf("%s (%ld pictures)\n", failures ? "SELFTEST FAILED" : "SELFTEST PASSED", frames_run);
     free(screen);
