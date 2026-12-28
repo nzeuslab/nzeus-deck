@@ -593,8 +593,12 @@ static int item_objs(int item, lv_obj_t *out[2])
     case TB_USB: out[0] = bar_usb; return 1;
     case TB_TURBO: out[0] = bar_rocket; return 1;
     case TB_BATTERY:
-        out[0] = batt_pct; out[1] = batt_icon;
-        return batt_pct && lv_label_get_text(batt_pct)[0] ? 2 : 1;      /* (bars mode: the picture alone) */
+        if (batt_pct && lv_label_get_text(batt_pct)[0]) {
+            out[0] = batt_pct; out[1] = batt_icon;
+            return 2;
+        }
+        out[0] = batt_icon;
+        return 1;
     }
     return 0;
 }

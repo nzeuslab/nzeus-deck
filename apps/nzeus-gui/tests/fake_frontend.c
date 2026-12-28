@@ -3567,6 +3567,17 @@ int main(int argc, char **argv)
               "(counted from what is drawn: the rocket picture has 4 and 3 empty pixels at its sides)");
         save("home_topbar_default");
 
+        /* HiChip defaults to a battery picture with no number beside it. */
+        settings_set("battery_display", "bars");
+        home_topbar_refresh();
+        check(home_battery_icon_shown() && !home_battery_number()[0] &&
+              home_topbar_right(TB_BATTERY) - home_topbar_x(TB_BATTERY) == 29 &&
+              home_topbar_x(TB_NETWORK) - home_topbar_right(TB_BATTERY) == 14 &&
+              home_topbar_x(TB_BATTERY) - home_topbar_right(TB_TURBO) == 11,
+              "Top bar: bars only reserves space for the battery picture between the network and Turbo icons");
+        settings_set("battery_display", "percent");
+        home_topbar_refresh();
+
         /* the order file: unknown names dropped, missing ones back in their default places */
         settings_set("topbar_order", "turbo,bogus,clock,turbo");
         topbar_order(order);
