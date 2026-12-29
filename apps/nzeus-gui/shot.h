@@ -2,9 +2,8 @@
 #define NZEUS_SHOT_H
 #include <stddef.h>
 
-/* Screenshots, and the command channel: one request per file in /tmp/nzeus-cmd
- * (req.N; the answer comes back as done.N), written over SSH (e.g. by Claude
- * on the PC):
+/* Screenshots and command channel. Each file in /tmp/nzeus-cmd holds one request.
+ * A PC writes req.N over SSH and reads the result from done.N.
  *   "shot /path.png"       save the screen as a PNG
  *   "press A B START"      press buttons
  *   "type some text"       type on the keyboard

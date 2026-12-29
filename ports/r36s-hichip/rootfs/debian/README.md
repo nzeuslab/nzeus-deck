@@ -21,15 +21,14 @@ these changes. See [continuation evidence](../../../reports/continuation/README.
 
 Status 2026-10-09: **scripts written and PC-tested with fakes only. Debian has
 NOT been built yet** (the cloud machine cannot reach the Debian servers) and
-**nothing has run on the console.** The first real build happens on my PC.
+**nothing has run on the console.** The first build requires a PC with access to Debian mirrors.
 
 ## What this is, in plain words
 
-I decided that the modern Linux may use the SD card read-write, to make
-the console "a full true Linux PC". The plan (`../PLAN.md`) puts a Linux area
-after the stock FAT32: `p3 nzroot` (4 GiB, the system) and `p4 nzdata` (`/data`,
-your files). The kernel starts its small RAM system first; if all checks pass it
-switches into `nzroot`.
+The [SD card plan](../PLAN.md) reserves two writable Linux partitions
+after the stock FAT32 partition. The system runs on `p3 nzroot` (4 GiB),
+and `p4 nzdata` holds user files in `/data`. The kernel starts in RAM and
+switches to `nzroot` after all checks pass.
 
 This folder makes what goes into `nzroot`: **Debian 12 "bookworm"** for the
 console's processor (`mipsel` = MIPS, little-endian; bookworm is the last Debian
@@ -73,7 +72,7 @@ file (`../region-tool/README.md`).
 refuses Windows line ends and private keys). The Buildroot fallback
 (`../buildroot/`) uses the same scripts (see "Buildroot" below).
 
-## Building it (my PC, WSL Ubuntu)
+## Build with Ubuntu on WSL
 
 **Time:** about 30-60 minutes the first time (most of it runs the console's
 MIPS programs through an emulator). **Space:** about 3 GB free on the WSL disk.
@@ -129,9 +128,9 @@ wsl -d Ubuntu -- python3 ports/r36s-hichip/rootfs/region-tool/nz_region.py selft
 This builds the whole Linux area on a fake 64 GB card with your image and
 proves the stock part stays byte-identical (needs `dosfstools mtools`).
 
-Putting it on the real card is a separate step (I approve it) with the region
-tool and the card workflow (`../PLAN.md` sections 4 and 9). This folder never
-writes a card.
+Writing to a physical card requires separate owner approval. The region
+tool follows sections 4 and 9 of the [card workflow](../PLAN.md). The build
+scripts in this folder never write to a card.
 
 ## Adding programs later
 

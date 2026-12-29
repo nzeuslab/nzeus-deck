@@ -107,19 +107,7 @@ Each console has its own catalog, checked on a PC build: **9,900+ entries** for 
 
 ## Credits
 
-### Beta 6 contributions by [@hedgeg0d](https://github.com/hedgeg0d)
-
-| Pull request | What he built |
-| --- | --- |
-| [#12 · HiChip display timing](https://github.com/nzeuslab/nzeus-deck/pull/12) | Synchronized Deck and the 2D graphics engine with the screen refresh to reduce tearing. |
-| [#13 · HiChip Turbo Mode](https://github.com/nzeuslab/nzeus-deck/pull/13) | Added the kernel and startup support for Normal and Turbo modes, the Power menu switch and the Turbo status icon. |
-| [#14 · Customizable top bar](https://github.com/nzeuslab/nzeus-deck/pull/14) | Added a live preview, a graphical battery indicator and controls for choosing and rearranging the items on the bar. |
-| [#15 · Build tools](https://github.com/nzeuslab/nzeus-deck/pull/15) | Organized the build scripts behind one command, `nzeus-build`, and prepared the build tools for future R36XX support. |
-
-Thank you to **hedgeg0d** for this work and for his earlier contributions to Retro Games and its emulators, the HiChip 2D graphics driver, the power menu, USB resume and the App Store. [See all his pull requests](https://github.com/nzeuslab/nzeus-deck/pulls?q=is%3Apr+author%3Ahedgeg0d).
-
-### Project credits
-
+- **[@hedgeg0d](https://github.com/hedgeg0d)** — Major contributor to NZEUS Deck. His work includes Retro Games and its emulators, HiChip 2D graphics acceleration, power management, USB resume and the App Store. For Beta 6, he contributed [display synchronization](https://github.com/nzeuslab/nzeus-deck/pull/12), [Turbo Mode](https://github.com/nzeuslab/nzeus-deck/pull/13), the [customizable top bar](https://github.com/nzeuslab/nzeus-deck/pull/14) and [build tools](https://github.com/nzeuslab/nzeus-deck/pull/15). [View all contributions](https://github.com/nzeuslab/nzeus-deck/pulls?q=is%3Apr+author%3Ahedgeg0d).
 - **Siarhei Volkau** (sf3k-hacking, linux-hichip): the HiChip HC16xx Linux work
   this port builds on
 - **Papirus icon theme** (GPL-3.0): most of the Flat icon pack

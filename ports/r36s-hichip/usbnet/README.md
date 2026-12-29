@@ -116,7 +116,9 @@ the address after the first setup. If your home network already uses
 | `../display/build-net.sh` | builds kernel `gma-native-net` (pure + NCM), verified by `verify-avprpc.py --variant net` |
 | `../diagnostics/rescue_port.py` (+ `test_rescue_port.py`) | exact port finder used by `rescue-command.py` / `rescue-upload.py` |
 
-## Hardware test plan (not done yet; I watch; one step at a time)
+## Hardware test plan (pending)
+
+Run one step at a time with an operator present.
 
 Only RAM changes; no card writes in steps 1-3.
 

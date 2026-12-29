@@ -2,12 +2,12 @@
 
 Updated 2026-10-14. This page supersedes the dated status paragraphs in the
 port READMEs. Those paragraphs and older display handoffs describe earlier tests.
-Evidence below comes from saved hardware logs and my own confirmations unless
-explicitly marked as a PC check; it is not a claim of a new hardware retest.
+These results come from saved hardware logs and direct observations unless
+marked as PC checks. They describe the builds tested in October 2026.
 
 **Current modern-only follow-up, October 13:** the daily hardware configuration
-is the tested 900 MHz hardware-FPU kernel described in my lab notes;
-older nofpu paragraphs below are historical. Health's unsupported previous-start
+uses the tested 900 MHz hardware-FPU kernel. The nofpu results below
+cover earlier builds. Health's unsupported previous-start
 row/stock log reader are removed and installed on BLACK. 32 managed paths and
 21 protected hashes verified, restart watcher kept the app; live screen inspected.
 Real GUI/vault/helper/SSH/PTY connection regression passes against loopback
@@ -16,7 +16,7 @@ helper/support 18 each, Debian 278, MIPS/adapter/emulator checks pass.
 
 Fresh generic root image `9824ce92...` (October 14) includes current modern app, NetSurf,
 examples and emoji: 222 packages, 1,533 matching managed paths, privacy clean,
-none of my authorized keys or user data. Real-image fake-card recovery test 70/70.
+no personal SSH keys or user data. Real-image fake-card recovery test 70/70.
 Not yet boot-tested on a fresh card. Read `rootfs/debian/FRESH_CARD_2026-10-14.md`.
 637 old-system paths plus 79 obsolete Web screenshots are purged from active
 local/GitHub branch history, with private recovery bundles. Fresh real-card
@@ -34,7 +34,7 @@ and signed/staged, not installed on the console. Generic-image builds now keep
 `NZ_NO_AUTHORIZED_KEYS=1` through the sudo handoff; its regression first failed
 and now passes. Car follow-up research is in
 `../docs/car-feature-next-step-20261014.md`: saved captures lack usable module
-identification and predate the installed GM discovery. I will scan later.
+identification and predate the installed GM discovery. A new scan is pending.
 Then home Wi-Fi failed: only the public PC address was
 saved. On the verified live console, the home address was set to the PC's LAN
 address and the public address retained as `claude_pc_public`. Original settings
@@ -183,14 +183,14 @@ cause remains unknown. See `diagnostics/charging-boot/README.md`.
 The subsequent power recheck could not start because the USB gadget disappeared;
 whether the console powered off or only lost USB is not yet confirmed.
 
-**Current connected unit - BLACK (October 12):** I moved the same modern SD
+**Connected test unit — BLACK (October 12)** I moved the same modern SD
 card to the black console and it works. Two fresh USB
 serial commands completed with exit 0: Debian 12.15, Linux build #9, 117568 KiB
 RAM, expected card CID, running NZEUS, and baseline app/kernel/AVP/Bubbles/dtb
 hashes all confirmed. Both Linux partitions mounted; this boot log shows no
 SD I/O/ext4 errors. Battery reports 46%, Discharging, charger offline. Modern
-Linux testing can continue on BLACK; GREEN is not required. Color is my own
-identification: the card CID and software-defined USB identity do not uniquely
+Linux testing can continue on BLACK; GREEN is not required. Color labels distinguish the test units.
+The card CID and software-defined USB identity do not uniquely
 identify the physical console. The black board revision has not been read.
 Local captures: `diagnostics/uart-usb-fix/usb-command-20261011T213127.txt` and
 `usb-command-20261011T213133.txt` (UTC names, October 12 local; not committed).
@@ -247,7 +247,7 @@ for evidence, rollback and a separate native Python test-generator exception.
 Evidence: `purelinux/session/logs/sdroot-first-boot-20261010-210955.txt`,
 `purelinux/session/logs/host-update-alsa-20261011-212757.txt`,
 `../research/ddr-geometry-2026-10-10.md`, and the dated October 10-11 entries
-in my lab notes.
+in the lab notes.
 
 Live continuation check (October 11): expected test-card CID confirmed over
 Wi-Fi SSH; Debian reports 12.15, kernel reports `7.2.0-rc5-nzeus-gma-native-host+`
@@ -327,10 +327,9 @@ Original kernel/app/libapt and `/data` are preserved. See the apt README.
   SHA-256 prefix `5aa7`. Do not assume the current build directory matches it.
 - (Resolved 2026-10-12) The Debian image manifest now records commit `ac6300c`
   and a full provenance JSON; see the dated note at the top.
-- Claude's interrupted car/app/helper changes remain in the local worktree
-  at continuation start. Their presence is not evidence of review, passing
-  tests, installation, or a GitHub backup. A local source checkpoint was saved
-  before further edits; raw card images and private configuration stay out of git.
+- The local checkpoint included unfinished changes to the car app and its
+  helpers. Review, testing, installation and remote backup of those changes
+  were unconfirmed. Raw card images and private configuration remain outside Git.
 
 **Deck installed on BLACK (2026-10-12 15:57, direct copy, not the signed updater):**
 `/usr/local/bin/nzeus-modern` SHA-256 `95162cfe9d493a50...` (commits 58ed048 GM read-only
@@ -342,7 +341,7 @@ host kernel 68e9f526 + the flag NZ_DIR/fast-screen); kernel not installed yet.
 ## Open work, in order
 
 Current daily setting is **900 MHz with hardware FPU**, with the October 13
-30/30 apt result described in my lab notes. The older nofpu fallback and
+30/30 apt result recorded in the lab notes. The older nofpu fallback and
 1188 MHz investigation paragraphs are historical, not the current work plan.
 
 1. Repeat the real 2016 Chevrolet/Silverado scan after the installed connection

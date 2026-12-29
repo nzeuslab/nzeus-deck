@@ -49,7 +49,7 @@ under `/mnt/`.
 
 | Action | Writes? | What |
 |---|---|---|
-| `region-survey` | no | reads the whole area once (20–40 min); refuses a folder that already holds a survey or plan; refuses (stop and ask) if more than 1 GiB of the area is not zero |
+| `region-survey` | no | Reads the whole area once (20–40 min). Requires a fresh folder and stops by default if more than 1 GiB contains non-zero data. Review the data with the owner before proceeding. |
 | `region-install` | area only | plan rules → survey + after-data files belong to the plan → first MiB + FAT boot sector match plan and survey → **every** `before` hash checked on the card (stale survey / changed card → refused, nothing written) → write + fsync + read back each block → identity again → **whole stock part re-read and compared with the snapshot hash** |
 | `region-restore` | area only | way back right after an install: only the blocks the install touched, back to the surveyed content (zeros or the saved block). Each block must hold the installed or the surveyed content (an interrupted install is fine); anything else → refused before any write. Stock part hashed before and after |
 | `region-reset` | area only | way back after Linux has used the area: both header blocks must hold this plan's header or the surveyed content; reads the whole area, then writes the surveyed content only to blocks that differ (not 44 GiB of zeros), with readback. Stock part hashed before and after |

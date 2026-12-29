@@ -1,5 +1,5 @@
 /* shot.c - screenshots (PNG) and the command channel: request files in
- * /tmp/nzeus-cmd (written over SSH, e.g. by Claude on the PC): shot, press,
+ * /tmp/nzeus-cmd (written over SSH from a PC): shot, press,
  * type, mouse, click, drag, open APP, home, and "web URL" (the Web app opens
  * NetSurf at that page, answered once NetSurf ends). See shot.h. */
 #include <dirent.h>

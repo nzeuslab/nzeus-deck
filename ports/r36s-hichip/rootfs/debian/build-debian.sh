@@ -3,7 +3,7 @@
 # Debian 12 "bookworm" for mipsel (the console's CPU), minimal, sysvinit, plus
 # the NZEUS pieces (overlay/), then rootfs.ext4 for the "nzroot" partition.
 #
-# Runs in WSL Ubuntu on my PC, from the project folder:
+# Run from the project folder in Ubuntu on WSL.
 #   wsl -d Ubuntu -- bash ports/r36s-hichip/rootfs/debian/build-debian.sh
 # It asks for your Linux password (sudo): debootstrap, chroot and correct file
 # owners need root. Takes ~30-60 min the first time, needs ~3 GB free on the

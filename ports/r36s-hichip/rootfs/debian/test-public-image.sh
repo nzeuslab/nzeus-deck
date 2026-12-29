@@ -3,7 +3,7 @@
 #   build-debian.sh WORK_DIR --reuse --public-fatroot
 # made in WORK_DIR/out (nzroot.img, nzdata.img) from WORK_DIR/rootfs.
 # Read-only (debugfs reads the images; nothing is mounted). PC only.
-# Env: NZ_PRIVATE_WORDS_DIR = folder with my private word lists (for the privacy scan).
+# Env: NZ_PRIVATE_WORDS_DIR = folder with private word lists (for the privacy scan).
 set -u
 W=${1:?usage: test-public-image.sh WORK_DIR}
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -32,13 +32,13 @@ conf=$(cat_img "$R" /etc/nzeus/sdroot.conf)
 echo "$conf" | grep -qx 'NZ_ROOT_DEV=/dev/loop1' && echo "$conf" | grep -qx 'NZ_NEVER_WRITE=""'
 check public_sdroot_conf $?
 
-# 4. no blkdevparts= line in the NZEUS places (my card's serial (CID) is one of my
-#    private words, so check 5 catches it without it being written here)
+# 4. Check for blkdevparts= in NZEUS files. The private word list in check 5
+#    includes the test card CID so it can stay out of the source.
 hits=$(grep -rlaE 'blkdevparts=' "$ROOT/etc" "$ROOT/usr/local" "$ROOT/root" 2>/dev/null)
 test -d "$ROOT/etc" && test -z "$hits"          # (a missing root folder must not pass)
 check public_no_cid_no_blkdevparts $? "$hits"
 
-# 5. my privacy scan on the root folder the image was made from
+# 5. Scan the root folder used to build the image.
 out=$(NZ_PRIVATE_WORDS_DIR=${NZ_PRIVATE_WORDS_DIR:-} bash "$HERE/privacy-scan-image.sh" "$ROOT" 2>&1)
 check public_privacy_scan_clean $? "$(echo "$out" | grep FAIL)"
 

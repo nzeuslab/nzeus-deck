@@ -453,7 +453,7 @@ def plan(snapshot, snapshot_json, survey_dir, build_dir, out_dir, max_bytes=DEFA
     holds the survey; card_io.py region-install reads all three from there)."""
     out_dir = Path(out_dir)
     if max_bytes == DEFAULT_MAX_PLAN:
-        max_bytes = region_io.plan_limit(survey_dir)   # + saved old data, with my KEEP_ALL note only
+        max_bytes = region_io.plan_limit(survey_dir)   # + saved old data, only when the KEEP_ALL marker exists
     for name in (region_io.DELTA, region_io.AFTER_DATA):
         refuse(not (out_dir / name).exists(), f'{out_dir / name} already exists - plans are never overwritten')
     snap_meta = json.loads(Path(snapshot_json).read_text())

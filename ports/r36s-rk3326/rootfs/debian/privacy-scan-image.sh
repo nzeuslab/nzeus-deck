@@ -5,13 +5,13 @@
 #
 # Checks (prints file NAMES only, never the matched words):
 #   1. no private key body anywhere in the tree
-#   2. no file with my private words (release/private_words.txt) in
+#   2. no matches for the private word list (release/private_words.txt) in
 #      the NZEUS-managed places (/usr/local, /etc, /root, /data, /home)
 #   3. same with the country word list, NZEUS places only (Debian's own time
 #      zone data legitimately names countries)
 #   4. no Wi-Fi configuration (only the shipped wifi.conf.example, no psk= line)
 #   5. no picture files in the NZEUS places (Microsoft art - Bliss, XP icons,
-#      Windows logo - lives only on my console's /data)
+#      Windows logo - stays on the test console's /data)
 #   6. /data in the image is empty (user files never come from the PC)
 #   7. no file identical to the private word lists themselves
 # Read-only. Exit 0 = clean, 1 = something to look at.
@@ -19,7 +19,7 @@ set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../../../.." && pwd)
 ROOT=${1:?usage: privacy-scan-image.sh ROOT_DIR}
-WORDS=${NZ_PRIVATE_WORDS_DIR:-$REPO/release}    # my lists live in the private repo
+WORDS=${NZ_PRIVATE_WORDS_DIR:-$REPO/release}    # word lists are private build inputs
 P=$WORDS/private_words.txt
 PC=$WORDS/private_country_words.txt
 test -f "$P" && test -f "$PC" || { echo "privacy: missing the private word lists"; exit 1; }
@@ -30,9 +30,8 @@ check() {  # NAME FILES...
     if test -n "$*"; then echo "FAIL $name:"; printf '   %s\n' "$@"; bad=1; else echo "PASS $name"; fi
 }
 
-# Files that came from Debian packages (dpkg's own file lists) are Debian's, not
-# mine: e.g. GnuTLS carries public self-test EC keys, /etc/services has
-# service names that contain a listed word. They are listed, not failed.
+# Report matches in Debian package files separately. They can contain public
+# test keys (GnuTLS) and service names (/etc/services) that match the list.
 DEB=$(mktemp)
 cat "$ROOT"/var/lib/dpkg/info/*.list 2>/dev/null | sed "s|^|$ROOT|" | sort -u > "$DEB"
 notdeb() { grep -v -x -F -f "$DEB"; }
@@ -40,8 +39,8 @@ mapfile -t r < <(grep -rlaP -e '-----BEGIN (OPENSSH|RSA|EC|DSA)? ?PRIVATE KEY---
 check "no private key bodies in the whole tree (outside Debian's own package files)" "${r[@]}"
 mapfile -t r < <(grep -rlaP -e '-----BEGIN (OPENSSH|RSA|EC|DSA)? ?PRIVATE KEY-----\s*[A-Za-z0-9+/]{20}' "$ROOT" 2>/dev/null | grep -x -F -f "$DEB")
 test -n "${r[*]}" && { echo "NOTE Debian package files with built-in (public test) key text:"; printf '   %s\n' "${r[@]}"; }
-# My PUBLIC SSH key is meant to be in the image; its comment field may
-# name me, so the image itself stays private (never published).
+# A lab image can contain an authorized key with an identifying comment.
+# Keep those images private. Public builds must omit personal keys.
 mapfile -t r < <(grep -rlai -F -f "$P" "${NZ_PLACES[@]}" 2>/dev/null | notdeb | grep -v -x -F "$ROOT/root/.ssh/authorized_keys")
 check "no private words in NZEUS places (outside Debian's package files)" "${r[@]}"
 if grep -qai -F -f "$P" "$ROOT/root/.ssh/authorized_keys" 2>/dev/null; then

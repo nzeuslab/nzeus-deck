@@ -1,13 +1,13 @@
 # A real Linux system on the SD card (modern kernel) — PLAN
 
-Written 2026-10-09. It is the "separate, explicit plan" that
-my lab rules ask for before the modern kernel may ever write the boot card.
-**I decided on 2026-10-10 that modern Linux may write the card, in the
-Linux area only (section 12).** The PC-side card actions (survey, install,
-restore, reset, verify of the area) exist since then in
-`card-test/card_io.py` + `card-test/region_io.py`, with a guided session
-`purelinux/session/sdroot-install.ps1`; they are tested on a fake card only.
-Each step that touches the card still needs my OK.
+This historical plan covers the 64 GB HiChip test card. For a current
+installation, see the [installation guide](../../../INSTALL.md).
+
+The plan dates from 2026-10-09. The 2026-10-10 revision limits Linux writes
+to the reserved area (section 12). At that stage, testing of the PC tools
+(`card-test/card_io.py`, `card-test/region_io.py` and the guided session
+`purelinux/session/sdroot-install.ps1`) covered simulated cards only.
+Each step that accesses a physical card requires the owner's approval.
 
 ## 0. In one paragraph
 
@@ -52,7 +52,7 @@ Honest gaps:
 - "Unused" means: outside the only partition, and never written by our tools
   (every install asserts `offset + count <= IMAGE_SIZE`). Whether the factory
   left zeros there is **unknown** — the survey step (section 4) reads it before
-  anything is planned, and non-zero content there is a reason to stop and ask.
+  planning. Stop and review any non-zero content with the card owner.
 
 Free space after the FAT32: 63,864,569,856 − 16,357,785,600 =
 **47,506,784,256 B (44.2 GiB)**.
@@ -121,11 +121,11 @@ read and written only by `card-test/card_io.py` (`region-*` actions, profile
 module on copies of a fake sparse 64 GB card; results in section 12 and
 `region-tool/README.md`.
 
-Card workflow (lab rule 2), mapped to the tools:
+The test workflow checks card identity before each operation.
 
 1. **Identify** (Windows): `card_io.py` checks disk 5, `Size` 63,864,569,856,
    USB, not system/boot (unchanged); the session script also checks the reader
-   serial (my reader's) (as `card-install.ps1`). A USB card reader cannot show
+   serial configured for the test rig, as in `card-install.ps1`. A USB card reader cannot show
    the CID, so the CID is checked on the console instead (section 6) and is
    stored in the header; on the PC the identity is size + reader + the
    first-MiB hash and FAT boot sector, compared at every step.
@@ -140,7 +140,7 @@ Card workflow (lab rule 2), mapped to the tools:
    NTFS files are not sparse by default and WSL cannot see holes on `/mnt/d`.
    It refuses a folder that already has a survey or plan (surveys are always
    fresh) and stops above 1 GiB of non-zero data; any non-zero data at all
-   makes the session script **stop and ask**.
+   makes the session script **pause for owner confirmation**.
 4. **Candidate** (WSL, `region-tool/wsl-region.sh plan`): copies the root image
    (default the Debian build `~/nzeus-rootfs-debian/out/rootfs.ext4`) to
    `~/nzeus-region/<UTC time>/` and runs `nz_region.py build` there →
@@ -316,7 +316,9 @@ even the GitHub archive URL for the kernel headers returned 403). So there is
 no image size and no rootfs.tar hash yet. Expect roughly 1–2 h for the first
 WSL build.
 
-## 9. Testing order on the real console (each step needs my OK)
+## 9. Hardware test sequence
+
+Obtain owner approval before each step.
 
 1. PC only: Buildroot build in WSL; `nz_region.py selftest --rootfs-ext4
    <real rootfs.ext4>`; boot the rootfs in QEMU (malta, mipsel) if wanted.
@@ -330,15 +332,16 @@ WSL build.
    byte-identical and the file is right. Strongly suggested: do steps 3–4 on a
    **spare card** first (the plan's "one SD card" is the only good image).
 4. `gma-native-sdroot` kernel (cmdline partitions + new `/init`): boot into the
-   SD root while I watch; check FN escape and every failure path
+   SD root with an operator present. Check FN escape and every failure path
    (unplugged/wrong header → RAM rescue).
 
-## 10. Lab rule changes this plan would need (proposed wording, NOT applied)
+## 10. Proposed safeguards for writes to the test card
 
-Replace, in the modern-port status:
-> Never mount the boot card read-write from modern Linux until a separate, explicit plan exists.
+The original policy prohibited mounting the boot card read-write until a
+separate plan was approved. This proposal documents the required safeguards.
 
-with:
+**Linux partitions**
+
 > **SD writes from modern Linux are allowed ONLY inside the NZEUS Linux area**
 > (`ports/r36s-hichip/rootfs/PLAN.md`): `mmcblk0p3` (`nzroot`) and `mmcblk0p4`
 > (`nzdata`) as defined by the `blkdevparts=` line, and only after the boot
@@ -347,20 +350,23 @@ with:
 > never `blockdev --setrw` them, never write `/dev/mmcblk0` itself, never mount
 > `p1` read-write.
 
-Add to cardinal rule 2:
+**PC installation**
+
 > The Linux area is created or rewritten from the PC only with
 > `ports/r36s-hichip/rootfs/region-tool/nz_region.py` plans (every block inside
 > `[16 GiB, 60,904 MiB)`, checked by `nz_region.py check`), after a fresh
 > snapshot of the FAT side **and** a fresh survey of the area, installed with
 > preflight of every preimage and readback of every block.
 
-Change cardinal rule 15 to:
+**Remote access**
+
 > Over SSH/ADB/USB on a running console: never write raw devices
 > (`/dev/mmcblk0`, `/dev/mmcblk0p1/p2/p5`, `/dev/mtd*`, `/dev/mem`) — no
 > dd/mkfs/fdisk on them. `e2fsck` on `mmcblk0p3`/`p4` and normal file writes on
-> the mounted `nzroot`/`/data` are allowed. ...(rest unchanged)
+> the mounted `nzroot`/`/data` are allowed.
 
-Add to cardinal rule 4:
+**Recovery**
+
 > A broken SD root must never block the RAM rescue shell: every failure path
 > of the SD-root boot ends in the initramfs rescue shell, and holding FN at
 > power-on skips the SD root.
@@ -378,8 +384,8 @@ Add to cardinal rule 4:
   `df` discrepancy (section 1) is unexplained.
 - **Contents of the area unknown** until the survey; the card's erased state
   could be `0xFF` instead of zeros, which would make the plan write the whole
-  area — the survey's 1 GiB cap and the 2 GiB plan limit refuse that, and we
-  would stop and ask.
+  area. The default 1 GiB survey cap and 2 GiB plan limit block such a write.
+  Review the survey with the card owner before proceeding.
 - **CID cannot be checked on the PC** (USB reader); the console-side boot
   check covers it, and the PC side relies on size, reader serial and hashes.
 - The card-reader survey/install/restore/reset/verify actions exist
@@ -389,32 +395,29 @@ Add to cardinal rule 4:
 - `blkdevparts` silently adapts to other cards; only the boot check protects
   a different card (e.g. the BLACK console's) — it must never be skipped.
 
-## 12. My decision 2026-10-10: modern Linux may write the card (Linux area only; FAT32 stays read-only by default)
+## 12. Write limits for the Linux area (2026-10-10)
 
-I decided on 2026-10-10 that modern Linux may use the SD card read-write.
-The goal is a real, writable Linux system in the unused ~44 GiB after the stock
-FAT32 of the 64 GB test card (layout: section 2). What that means:
+The Linux system uses the ~44 GiB after the stock FAT32 partition on the
+64 GB test card (section 2). The stock partition remains read-only by default.
 
 - **From the PC** the card is written only by `card-test/card_io.py`
   `region-install` / `region-restore` / `region-reset` (profile `linux-area`),
   and only inside `[16 GiB, 60,904 MiB)`. The bounds are fixed constants in
   `card-test/region_io.py` (card_io never trusts a number from the plan), and
   the whole stock part is re-read and hash-compared after every write action.
-  Rule 2 applies as always: card identity, fresh backup (`snapshot`), fresh
-  survey of the area, candidate + sector plan, readback of every block, way
-  back ready (`region-restore` / `region-reset`).
+  Verify card identity, take a fresh `snapshot`, survey the area, review
+  the candidate and sector plan, and read back every block. Prepare a
+  recovery path (`region-restore` or `region-reset`) before writing.
 - **From Linux** only `mmcblk0p3` (`nzroot`) and `mmcblk0p4` (`nzdata`) may be
   written, after the boot check (section 6). `p1` (stock FAT32), `p2` and `p5`
   (headers) stay read-only in the kernel (`ro` in `blkdevparts`).
   **The FAT32 stays read-only by default**: writing it from modern Linux would
   need its own plan.
-- The wording in section 10 is the intended rule text; it is not
-  applied by this tool change (I update the lab rules myself).
-- Still true: start-up changes only while I watch (rule 6), no success
-  claims without hardware evidence (rule 7). The `dw_mmc` write path has never
-  run on this SoC; section 9 step 3 (first writes in `/data` only, then a PC
-  check) is the first hardware test of it. A spare card first is still the
-  safer choice.
+- Section 10 describes the proposed safeguards. The tools do not enforce
+  every step. Monitor startup changes in person and record actual hardware
+  results before reporting success. At this stage the `dw_mmc` write path had never
+  run on this SoC. Section 9, step 3 limits the first writes to `/data` on a
+  spare card and checks the result on the PC.
 
 ### Install steps (console OFF, GREEN console's card in the USB reader)
 
@@ -428,14 +431,14 @@ powershell -ExecutionPolicy Bypass -File "ports\r36s-hichip\purelinux\session\sd
 
 | Step | What happens | Writes? |
 |---|---|---|
-| 0 | WSL: root image and tools exist; card = disk 5, reader serial (my reader's), 63,864,569,856 B, USB, not system/boot; I type YES | no |
+| 0 | Verify the WSL image and tools. Confirm the test reader serial, USB connection, disk 5 and 63,864,569,856 B size. Exclude system and boot disks. The operator confirms with `YES` | no |
 | 1 | `card_io.py snapshot --profile linux-area` → `rootfs/card-region` (junction to `<work folder>\card-region`): `before.img` + `snapshot.json` (10–20 min, UAC Yes) | no |
-| 2 | `card_io.py region-survey`: whole area read once → `region-survey.json` + `region-before.blocks` (20–40 min, UAC Yes). Any non-zero data → stop and ask Claude (I must type YES to go on) | no |
+| 2 | `card_io.py region-survey`: whole area read once → `region-survey.json` + `region-before.blocks` (20–40 min, UAC Yes). If any data is non-zero, stop and review it with the card owner. Continuing requires explicit `YES` confirmation | no |
 | 3 | WSL `region-tool/wsl-region.sh plan`: root image copied to `~/nzeus-region/<UTC time>/`, `nz_region.py build` (candidate on the WSL disk), `nz_region.py plan` → `delta.json` + `region-after.blocks` in the card folder, `nz_region.py check` | no |
-| 4 | Windows: `region_io.py check` (the rules card_io uses), plan size shown, refuses > 2 GiB; I type YES | no |
+| 4 | Review the plan size from `region_io.py check` on Windows. The default limit is 2 GiB. The operator confirms with `YES` | no |
 | 5 | `card_io.py region-install` (UAC Yes): preflight of every `before` block, write + read back each block, identity again, whole stock part re-read = snapshot hash. Evidence: `rootfs/card-region/region-install.log` (`ALL_PREIMAGES_VERIFIED`, `VERIFIED_BLOCK` lines, `STOCK_EXTENT_UNCHANGED`, `INSTALL_COMPLETE`) | Linux area only |
 
-Then, each only while I watch:
+An operator must monitor each of the following steps.
 1. Kernel: `powershell -ExecutionPolicy Bypass -File "ports\r36s-hichip\purelinux\session\card-install.ps1" -CardProfile gma-native-sdroot`
    (installs over `gma-native-net`; needs `display/package-sdroot`; the usual
    snapshot/plan/readback of the FAT side).
@@ -465,8 +468,8 @@ still needs `--display-net` / `--display-sdroot` options for that).
 | Linux has used the area and it should go | `sdroot-install.ps1 -Step reset`: reads the whole area, writes the surveyed content only to blocks that differ. **Erases the Linux system and `/data`.** Allowed only if the header blocks hold this plan's header or the surveyed content |
 | Just look | `sdroot-install.ps1 -Step verify` (read-only): `surveyed` / `installed` / `changed`, plus the stock-part comparison |
 | sdroot kernel does not boot | `card-install.ps1 -CardProfile gma-native-sdroot-recovery` (→ net), then if needed `gma-native-net-recovery` (→ pure), `gma-native-pure-recovery` (→ keys) |
-| Card back to daily stock use | rule 4 as always (original kernel, hash, stock reboot over ADB). The area may stay: the stock system never reads it |
-| Any log says `STOCK EXTENT ...` changed | stop and tell Claude; `rootfs/card-region/before.img` is the backup of the stock part |
+| Card back to daily stock use | Restore the original kernel, verify its hash and reboot into stock over ADB. The area may stay: the stock system never reads it |
+| Any log says `STOCK EXTENT ...` changed | **Stop all writes.** Keep the log and `rootfs/card-region/before.img`, the backup of the stock area, for recovery |
 
 Why `restore` touches only the install's blocks: every other block of the
 area was not written by the install, so it still holds what the survey saw.
@@ -493,14 +496,12 @@ readback).
   `gma-native-sdroot`, `-sdroot-recovery` on fake 16 GB cards with fake
   packages: **5/5** (each plan writes the expected kernel over the expected
   one; sdroot over pure is refused).
-- Not done: anything on the real card or the real Windows PC; the PowerShell
-  scripts were not parse-checked in this session (the sandbox refused to start
-  `pwsh`); the real Debian `rootfs.ext4` has not been through `build` yet.
+- This run excluded physical cards and Windows hardware. PowerShell syntax
+  checks and a build with the Debian `rootfs.ext4` image were still pending.
 
 ## 13. Update 2026-10-10: Debian is now the main root file system
 
-I decided today that the modern Linux may use the SD card read-write, with
-the goal "a full true Linux PC". The root file system for `nzroot` is now
+The writable `nzroot` file system uses
 **Debian 12 bookworm (mipsel), minimal, sysvinit**: `debian/README.md`,
 built in WSL by `debian/build-debian.sh` (not built yet: the cloud cannot reach
 Debian's servers). Buildroot (section 8) stays as the small fallback and now

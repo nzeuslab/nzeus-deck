@@ -4,14 +4,11 @@
 
 ## Why
 
-NZEUS Deck (Linux 7.2 + Debian 12) runs on my own R36S clones, but
-installing it is an expert job: 16 GB card snapshots, WSL builds, admin tools
-writing raw blocks into the card's hidden area, and settings tied to my
-64 GB card (`nz_region.py` CARD_BYTES, my card's CID, a `blkdevparts=` line
-for my layout). The goal is for **another owner of the same console to
-install it in a few minutes, and undo it just as easily**, with no special
-tools or skills. This is also public evidence of the lab's work
-(see `docs/WRITEUP.md`).
+The original [HiChip port](../WRITEUP.md) required a 16 GB card snapshot,
+a WSL build and direct writes to a hidden area. Several settings depended on
+the test card's size, CID and partition layout. The installer should let
+owners of the same board install NZEUS Deck in a few minutes and restore the
+stock system just as easily.
 
 ## Who it's for
 
@@ -25,26 +22,24 @@ similar systems.
   screen appears.
 - Uninstall = run one uninstaller (or copy 2 files back) and the console boots
   its stock system again.
-- Works on any card size and layout the stock card might have, not just
-  my 64 GB card.
+- Support different stock card sizes and layouts, including the 64 GB test card.
 - Every change is a file change on the card's normal FAT32 partition, plus the
   factory's sector-0 scramble, which the installer undoes and redoes itself.
 
 ## Non-goals
-- Keeping the stock game menu usable alongside NZEUS (in my words: "we don't care
-  about games"). A user can still go back via uninstall.
+- Running the stock game menu alongside NZEUS. Uninstalling restores the stock menu.
 - A one-click installer for Mac/Linux in v1 (manual steps only).
 - Rockchip R36S, other HiChip consoles.
 - Using the upper 128 MiB of RAM.
-- Changing my own console setup (hidden Linux area, my kernel). It stays.
+- Changing the lab kernel or its hidden Linux partition.
 
 ## Anti-goals (a failure even if it works)
 - Anything that writes the NOR flash or can brick a console.
 - Any change that can't be undone from a PC by copying files.
 - Shipping the console maker's files (stock kernel, AVP firmware, device
   trees, games) or the maker's driver `driver_r36sx*.so`.
-- Shipping my personal data: SSH keys, Wi-Fi, CID, settings, WhatsApp
-  keys. The image must pass `privacy-scan-image.sh`.
+- Shipping personal data, including SSH keys, Wi-Fi credentials, card IDs,
+  settings or WhatsApp keys. The image must pass `privacy-scan-image.sh`.
 - Publishing the kernel wrapper key (see Decisions).
 
 ## Constraints (facts from the R36S work)
@@ -52,7 +47,7 @@ similar systems.
   from the FAT32 partition: a ChaCha20-wrapped legacy uImage + CRC32, no
   signature. Key = derived from the factory bootloader
   (`ports/r36s-hichip/boot-analysis/image_codec.py`). The same modern card booted on
-  both of my consoles, so the key is very likely shared across units.
+  both test consoles. Other units remain unverified.
 - It also reads `cubegm/Bubbles.scr` (SD device tree, only selected properties)
   and `cubegm/ApplicationFrame.dll` (AVP co-processor firmware). Rule: never
   replace `Bubbles.scr`. `ApplicationFrame.dll` may be swapped for the NZEUS
@@ -73,7 +68,7 @@ similar systems.
 1. **Copy-and-go (chosen):** Linux's root file system is one image file on the
    FAT32 partition; install = copy files. Easiest, fully undoable from any
    PC. Trade-off: Linux writes to the FAT32 partition, so pulling the power at
-   a bad moment could damage FAT32 files. I accepted that for public users.
+   a bad moment could damage FAT32 files.
 2. **Windows installer writing the hidden area** (today's method,
    generalised): keeps FAT32 read-only, but needs admin rights, raw disk
    writes, card snapshots and per-card layout maths. Harder for users and the
@@ -90,7 +85,7 @@ similar systems.
 | `cubegm/advapi32.dll` | NZEUS kernel, wrapped for the factory bootloader. The original is saved first. |
 | `cubegm/ApplicationFrame.dll` | NZEUS AVP stand-in (frees RAM). The original is saved first. |
 | `nzeus/nzroot.img` | Debian 12 root, ext4, sized to fit FAT32 (≤ 4 GiB − 1; target 3.5 GiB). Replaced by updates. |
-| `nzeus/nzdata.img` | the user's data, ext4, mounted at `/data` like my p4 today (Deck settings, Wi-Fi, clock, logs). Made on first install, never replaced by updates. *My call* (builder Q2). |
+| `nzeus/nzdata.img` | An ext4 image mounted at `/data` for Deck settings, Wi-Fi, the clock and logs. The installer creates it once. Updates preserve it. |
 | `nzeus/backup/` | the user's original `advapi32.dll` and `ApplicationFrame.dll` + `SHA256SUMS` |
 | `nzeus/VERSION`, `nzeus/install-log.txt` | release version, what the installer did |
 
@@ -104,23 +99,22 @@ similar systems.
    moves into the new system at `/sdcard`, so users can reach their files.
 4. Any failure: the existing behaviour (RAM rescue system + USB root shell),
    plus a plain message on screen saying what failed.
-- **Two builds** (*my call*, builder Q3): the public kernel boots fatroot only and
-  carries no `blkdevparts=` line; my private kernel and hidden-area path
-  stay exactly as they are. The initramfs scripts are shared where possible.
+- The public kernel boots fatroot only and omits `blkdevparts=`. The lab
+  kernel still uses the hidden area. Both builds share initramfs scripts where possible.
 
 ### Installer (Windows): `install.bat` → `install.ps1` (built into Windows, no downloads)
 1. Ask Windows for admin rights once. Find removable disks whose sector 0
    unscrambles to one FAT32 partition; if several, ask which one. Open the card
    (unscramble sector 0) and check it holds `cubegm/advapi32.dll` and
    `cubegm/Bubbles.scr`.
-2. Refuse unless: FAT32; enough free space for `nzroot.img` + 100 MB (if not:
-   "delete some games and run me again"); this isn't already an NZEUS card
-   (if it is: offer update or uninstall).
+2. Require FAT32 and enough free space for `nzroot.img` plus 100 MB. For an
+   existing NZEUS installation, offer update or uninstall.
 3. Save the two original `cubegm` files to `nzeus/backup/` with SHA-256s, and
    read them back to check.
 4. Copy the NZEUS files and verify every one by SHA-256 read-back.
-5. Close the card (scramble sector 0 again, read back), then tell the user: eject, put the card in, power on; "if the screen stays black
-   for 2 minutes, run uninstall.bat".
+5. Scramble sector 0 again and verify it by reading it back. Prompt the user
+   to eject the card, insert it into the console and power on. If the screen
+   stays black for two minutes, the recovery step is `uninstall.bat`.
 - `uninstall.bat` → `uninstall.ps1`: put both originals back (verified), delete
   `nzroot.img`, and ask whether to delete `nzdata.img` (default: keep, it holds
   their files).
@@ -128,24 +122,22 @@ similar systems.
   `nzroot.img`; keep `nzdata.img` and `nzeus/backup/`.
 - Mac/Linux v1: `INSTALL.md` with the same steps by hand.
 
-### Release builder (my PC, WSL): `make-release.sh`
+### Building the release with `make-release.sh` in WSL
 Builds the public kernel and initramfs, wraps the kernel with the key read
 from **the builder's own NOR backup**, builds the generic Debian root
 (`NZ_NO_AUTHORIZED_KEYS=1`) at release size, makes the AVP stand-in, runs the
-privacy scan, and writes `NZEUS-Deck-<version>.zip` + `SHA256SUMS`. The zip is
-uploaded by me as a GitHub Release, never committed to git.
+privacy scan, and writes `NZEUS-Deck-<version>.zip` and `SHA256SUMS`.
+The ZIP belongs in GitHub Releases and stays outside the Git repository.
 
-## Decisions (and whose)
-- Copy-and-go, FAT32 written by Linux for public users: **mine**.
-- Windows one-click first, Mac/Linux manual: *my call* (most owners use Windows;
-  PowerShell needs nothing installed).
+## Decisions
+- The public build stores the images on FAT32 and allows Linux to write there.
+- Windows uses the built-in PowerShell installer. Mac and Linux use manual steps.
 - **The key isn't published, and the installer doesn't check it.** If a
   console's key were different, the bootloader's CRC check fails, the console
-  doesn't boot, and uninstall fixes it. Nothing can be bricked because NOR is
-  never written. *My call*: avoids publishing a key taken from the maker's
-  firmware and needs no crypto in PowerShell.
-- First release keeps the existing Deck apps. Claude/WhatsApp need the user's
-  own PC "brain" and stay off until configured: *my call*.
+  doesn't boot, and uninstall restores the stock files. The installer leaves
+  NOR unchanged.
+- The first release keeps the Deck apps. Claude and WhatsApp stay off until
+  the owner configures a connection to a host device.
 
 ## Tests
 **PC (automated):**
@@ -153,7 +145,7 @@ uploaded by me as a GitHub Release, never committed to git.
   with fake card images (scrambled and plain MBR, FAT32 from `mkfs.vfat`, a
   real small ext4 image). Cases: success; no FAT32; image missing; image
   corrupt/truncated; data image missing (made fresh) ; card read error/timeout.
-  My private build: its existing tests still pass unchanged.
+  The existing tests for the lab build must also pass unchanged.
 - installer/uninstaller: run against a fake drive folder. Cases: fresh install;
   second run = update; uninstall restores byte-identical originals; not an
   R36S card; not enough space; a copy interrupted half-way and run again.
@@ -161,23 +153,23 @@ uploaded by me as a GitHub Release, never committed to git.
   NOR dump, no key.
 - existing suites still pass (Deck 709, region 70, WhatsApp 14).
 
-**Hardware (I watch, start-up changes only while I watch):**
-- Make a "stranger's card": I write a backup image of a stock card to a spare
-  SD card (identify by CID first). Check it boots stock on BLACK.
-- From the release zip only, run `install.bat` as a stranger would. Boot on
+**Supervised hardware tests**
+- Monitor every boot in person. Identify the spare SD card by CID before
+  writing a stock backup to it. Check that it boots the stock system on BLACK.
+- Use only the files in the release ZIP to run `install.bat`. Boot on
   BLACK: home screen, sound, Wi-Fi with the dongle, power-off, restart, files
   in `/sdcard`. Pull the power once mid-use, boot again.
 - `uninstall.bat`, and stock boots again. Then repeat the install on GREEN.
 
-## Left to the builder
+## Implementation details to decide
 How the public kernel's command line is set, the exact
 image size, loop device numbering, the on-screen message mechanism,
 PowerShell details, and folder layout of the release scripts.
 
-## Windows can't see a stock card (builder Q1, settled)
+## Stock cards in Windows
 Stock cards keep sector 0 XOR-scrambled, so Windows shows an empty, unformatted
 disk (`rootfs/PLAN.md` §1; NZEUS 0.9's `r36s_card.ps1` "Open"/"Close").
-Decision (*my call*): the installer and uninstaller each run **open → copy →
+The installer and uninstaller each run **open → copy →
 close in one go**, after a single Windows admin prompt. The card always goes
 back in the console scrambled, exactly as the factory expects, so it doesn't
 matter whether the bootloader would accept an unscrambled card (untested).

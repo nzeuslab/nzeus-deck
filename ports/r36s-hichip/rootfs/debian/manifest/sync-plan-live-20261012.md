@@ -23,7 +23,7 @@ Image: `rootfs.ext4` sha256 `f9790acc46e129b92d90e2750fe8edeeeade33228014b08def1
 | `/etc/init.d/nzeus-clock` | eda5b1fec369 | eda5b1fec369 | same | nothing |
 | `/etc/init.d/nzeus-data` | 173d938515b6 | 173d938515b6 | same | nothing |
 | `/etc/init.d/nzeus-modern` | 18b9eda56494 | 18b9eda56494 | same | nothing |
-| `/etc/init.d/nzeus-ram` | c8d24ad33026 | 4cc5125cd2b1 | differs | copy (backup old -> /data/nzeus/sync-backup-DATE, readback); START-UP FILE: only with me watching a restart |
+| `/etc/init.d/nzeus-ram` | c8d24ad33026 | 4cc5125cd2b1 | differs | copy (backup old -> /data/nzeus/sync-backup-DATE, readback) - START-UP FILE: monitor the restart in person |
 | `/etc/init.d/nzeus-rootfs` | c3299b10962a | c3299b10962a | same | nothing |
 | `/etc/init.d/nzeus-ssh` | dc48e42d35c5 | dc48e42d35c5 | same | nothing |
 | `/etc/init.d/nzeus-usb` | ff41c7243a95 | ff41c7243a95 | same | nothing |
@@ -34,14 +34,14 @@ Image: `rootfs.ext4` sha256 `f9790acc46e129b92d90e2750fe8edeeeade33228014b08def1
 | `/etc/localtime` | - | - | link (checked by target: /usr/share/zoneinfo/<my local zone>) | NEVER (the card's setting wins) |
 | `/etc/motd` | 7ab87826a8fb | 126b5f387f3b | differs | copy (backup old -> /data/nzeus/sync-backup-DATE, readback) |
 | `/etc/nzeus-rootfs-release` | 67fb8d071107 | 6548d88d60ca | differs | NEVER (build stamp of the image; the card's own stays) |
-| `/etc/nzeus/autostart-modern` | 517ca56973c4 | - | missing-on-live | NEVER (my switch (Deck autostart)) |
+| `/etc/nzeus/autostart-modern` | 517ca56973c4 | - | missing-on-live | NEVER (preserve the Deck autostart setting) |
 | `/etc/nzeus/inputrc` | 608a495a0400 | 608a495a0400 | same | nothing |
 | `/etc/nzeus/sdroot.conf` | 2eb021ae0c8c | 2eb021ae0c8c | same | nothing |
-| `/etc/nzeus/usbnet-at-boot` | 4d6beb937c70 | 4d6beb937c70 | same | NEVER (my switch (deleting it turns the USB network off)) |
+| `/etc/nzeus/usbnet-at-boot` | 4d6beb937c70 | 4d6beb937c70 | same | NEVER (preserve the USB network boot setting) |
 | `/etc/profile.d/nzeus.sh` | 866b6cfa0afc | 866b6cfa0afc | same | nothing |
 | `/etc/sysctl.d/90-nzeus.conf` | 2de1f1d3d130 | 2de1f1d3d130 | same | nothing |
 | `/etc/timezone` | 2f96218f000b | 2f96218f000b | same | NEVER (the card's setting wins) |
-| `/root/.ssh/authorized_keys` | 5d922aaa8524 | 5d922aaa8524 | same | NEVER (my SSH keys on the card win) |
+| `/root/.ssh/authorized_keys` | 5d922aaa8524 | 5d922aaa8524 | same | NEVER (preserve the SSH keys on the card) |
 | `/usr/bin/scp` | - | - | link (checked by target: ../local/sbin/dropbearmulti-modern) | nothing |
 | `/usr/local/bin/nzeus-deck` | ff76694208ac | ff76694208ac | same | nothing |
 | `/usr/local/bin/nzeus-modern` | 3bf416e9b542 | d9653e7eca3b | differs | copy (backup old -> /data/nzeus/sync-backup-DATE, readback); app: use the signed updater + 60-s watcher |
@@ -97,7 +97,7 @@ Image: `rootfs.ext4` sha256 `f9790acc46e129b92d90e2750fe8edeeeade33228014b08def1
 | `/usr/local/sbin/nzeus-battlog` | a365af57710c | a365af57710c | same | nothing |
 | `/usr/local/sbin/nzeus-clock` | b4f9129e6e27 | b4f9129e6e27 | same | nothing |
 | `/usr/local/sbin/nzeus-datamount` | 6bfcb30f8f90 | 6bfcb30f8f90 | same | nothing |
-| `/usr/local/sbin/nzeus-ram` | c2bd492b9613 | 4c9c4f4082b7 | differs | copy (backup old -> /data/nzeus/sync-backup-DATE, readback); START-UP FILE: only with me watching a restart |
+| `/usr/local/sbin/nzeus-ram` | c2bd492b9613 | 4c9c4f4082b7 | differs | copy (backup old -> /data/nzeus/sync-backup-DATE, readback) - START-UP FILE: monitor the restart in person |
 | `/usr/local/sbin/nzeus-rootcheck` | d77e1b68a621 | d77e1b68a621 | same | nothing |
 | `/usr/local/sbin/nzeus-usb-gadget` | 0d891d5695a3 | 0d891d5695a3 | same | nothing |
 | `/usr/local/sbin/nzeus-usb-shell` | 47db2f0896f7 | 47db2f0896f7 | same | nothing |
@@ -106,11 +106,11 @@ Image: `rootfs.ext4` sha256 `f9790acc46e129b92d90e2750fe8edeeeade33228014b08def1
 | `/usr/local/sbin/nzeus-zram` | ec92e3d9cb36 | ec92e3d9cb36 | same | nothing |
 | `/usr/local/sbin/usb-regs` | 0cca5293ef5a | 0cca5293ef5a | same | nothing |
 
-## How a real sync would run (NOT done here)
+## Sync procedure (dry run only)
 
-1. I connect the console; fresh read-only `collect` output replaces the docs-based column.
-2. Re-run `plan`; only `differs`/`missing-on-live` rows with a copy action are candidates.
-3. I approve the list. Old copies are saved to `/data/nzeus/sync-backup-DATE` first;
-   every copied file is read back by hash; nothing in `/data` is changed otherwise.
-4. Start-up files only while I watch a restart (lab rule 6); the app
-   via the signed updater with its 60-second watcher. Never a raw device write.
+1. Connect the console and replace the documented values with fresh read-only `collect` output.
+2. Run `plan` again. Only consider `differs` or `missing-on-live` rows with a copy action.
+3. Get owner approval for the list. Back up existing files to `/data/nzeus/sync-backup-DATE` first.
+   Verify each copy by reading it back and comparing hashes. Leave other files in `/data` untouched.
+4. Change startup files only with someone present to monitor the restart. Use the signed
+   updater and its 60-second check for the app. Never write directly to a raw device.

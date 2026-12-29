@@ -51,12 +51,11 @@ CHUNK = 4 * MiB                   # sequential read size (as card_io.py)
 # leaves room for a bigger root but still refuses runaway plans (a candidate that
 # lost its holes, or an area that reads 0xFF, would be ~44 GiB).
 MAX_PLAN_BYTES = 2 * GiB
-# More non-zero data than this in the area means someone uses it: stop and ask.
+# Stop the default survey above this limit to protect existing data.
 MAX_SURVEY_DATA = 1 * GiB
-# My decision for ONE run: if this file is in the run's folder, the survey keeps
+# With the owner's approval for this run, the marker file tells the survey to keep
 # EVERY non-zero block of the area (up to the whole ~43.5 GiB) instead of stopping,
 # so old data there is saved to the PC before the install may overwrite it.
-# 2026-10-10: the GREEN console's card holds old GoPro HERO10 video data there.
 KEEP_ALL = 'owner-keep-all-area-data.txt'
 ZERO = bytes(BLOCK)
 ZERO_SHA = hashlib.sha256(ZERO).hexdigest()
@@ -126,12 +125,13 @@ def write_verified(card, offset, data, check):
     need(card.write(data) == len(data), f'short write at {offset}')
     os.fsync(card.fileno())
     need(check(read_exact(card, offset, len(data))), f'Readback failed at {offset} (the card now holds '
-         f'unknown data there: run region-restore or region-reset, then tell Claude)')
+         'unknown data there). Stop writes and keep the log and backup. Review region-restore '
+         'and region-reset in the recovery guide before proceeding.')
 
 
 # ------------------------------------------------------------------ plan rules
 def plan_limit(folder):
-    """MAX_PLAN_BYTES, plus - only with my KEEP_ALL note in the folder -
+    """MAX_PLAN_BYTES, plus (only with the KEEP_ALL marker in the folder)
     the size of the old data the survey saved there: the install then also writes
     zeros over that old data, and may do exactly that much more."""
     folder = Path(folder)
@@ -216,7 +216,7 @@ def survey(card, folder, log):
     cap = MAX_SURVEY_DATA
     if (folder / KEEP_ALL).exists():
         cap = REGION_END - REGION_START + BLOCK     # never reached: keep everything
-        log('KEEP_ALL: my decision - every non-zero block of the area is saved to the survey')
+        log('KEEP_ALL: saving every non-zero block in the survey')
     area = hashlib.sha256()
     nonzero = []
     partial = folder / (SURVEY_DATA + '.partial')
@@ -230,7 +230,7 @@ def survey(card, folder, log):
                     if blk != ZERO:
                         need(len(nonzero) * BLOCK < cap,
                              f'more than {cap} bytes of the Linux area are not zero: the area '
-                             'is in use - STOP and ask (nothing was written to the card)')
+                             'is in use - STOP and review the existing data (nothing was written to the card)')
                         out.write(blk)
                         nonzero.append({'offset': pos + k, 'sha256': sha(blk)})
             if (pos - REGION_START) % (2 * GiB) == 0:
@@ -330,8 +330,8 @@ def install(card, folder, log):
             log('VERIFIED_BLOCK', b['offset'], BLOCK)
     need(card_identity(card) == ident, 'the card prefix changed during the install')
     stock = hash_stock(card, log)
-    need(stock == plan['snapshot_sha256'], 'STOCK EXTENT DIFFERS FROM THE SNAPSHOT - stop and tell Claude '
-         '(the snapshot before.img is the backup)')
+    need(stock == plan['snapshot_sha256'], 'STOCK EXTENT DIFFERS FROM THE SNAPSHOT - stop all writes. '
+         'Keep the log and the before.img backup for recovery.')
     log('STOCK_EXTENT_UNCHANGED', stock)
     log('INSTALL_COMPLETE', len(plan['blocks']), 'blocks')
     return len(plan['blocks'])
@@ -363,7 +363,7 @@ def restore(card, folder, log):
             write_verified(card, b['offset'], data, lambda got, d=b['before']: sha(got) == d)
             log('VERIFIED_BLOCK', b['offset'], BLOCK)
     need(card_identity(card) == ident, 'the card prefix changed during the restore')
-    need(hash_stock(card, log) == stock, 'STOCK EXTENT CHANGED DURING THE RESTORE - stop and tell Claude')
+    need(hash_stock(card, log) == stock, 'STOCK EXTENT CHANGED DURING THE RESTORE - stop all writes. Keep the log and before.img backup.')
     log('STOCK_EXTENT_UNCHANGED', stock)
     log('RESTORE_COMPLETE', len(todo), 'blocks')
     return len(todo)
@@ -400,7 +400,7 @@ def reset(card, folder, log):
             write_verified(card, off, data, lambda got, d=data: got == d)
             log('VERIFIED_RUN', off, n)
     need(card_identity(card) == ident, 'the card prefix changed during the reset')
-    need(hash_stock(card, log) == stock, 'STOCK EXTENT CHANGED DURING THE RESET - stop and tell Claude')
+    need(hash_stock(card, log) == stock, 'STOCK EXTENT CHANGED DURING THE RESET - stop all writes. Keep the log and before.img backup.')
     log('STOCK_EXTENT_UNCHANGED', stock)
     log('RESET_COMPLETE', len(diff), 'blocks')
     return len(diff)
