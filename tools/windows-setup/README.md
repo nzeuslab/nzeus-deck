@@ -1,6 +1,6 @@
 # Windows setup for both boards
 
-This test launcher wraps two separately built board releases. The setup program
+This launcher wraps two separately built board releases. The setup program
 asks for the board and rechecks the disk identity before acting on a selection.
 Only use a spare card for a fresh install. A fresh install erases it.
 

@@ -1,4 +1,4 @@
-"""Bundle the two beta 6 test releases under one Windows launcher."""
+"""Bundle the two Beta 6 releases under one Windows launcher."""
 
 import argparse
 import os
@@ -14,7 +14,7 @@ COMPILER = pathlib.Path(r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.ex
 FOLDER = "NZEUS Deck Setup"
 LEGACY = {"install.ps1", "new-card.ps1", "uninstall.ps1",
           "add-games.ps1", "collect-logs.ps1"}
-QUICK_START = """NZEUS Deck Setup | beta 6 test
+QUICK_START = """NZEUS Deck 1.0 Beta 6 | Windows Setup
 
 Extract the entire ZIP. Open NZEUS Deck Setup.exe and accept the Windows
 admin prompt. Choose the chip printed on your board, then choose the action.
@@ -24,7 +24,16 @@ Update uses an existing NZEUS card. Fresh install erases the selected spare
 card. Keep the original card and unplug other removable drives first.
 Cancel any Windows format prompt. Wait for the installer to finish.
 
-Use your console's OS/TF1 slot after safe eject. This is a local test package.
+HiChip E3100 (HC16E3100V20, R36S V2.7)
+Use an 8 GB or larger spare. You can read the original board file or use
+the included recovery file for this board.
+
+Rockchip RK3326 (R36S-V12, including XRetro Engine XRE3326W)
+For a fresh install you need a working boot card for your console and a
+separate 16 GB or larger spare. Follow the prompts to swap cards.
+
+After safe eject, put the finished card in the OS/TF1 slot. Keep your
+original card and a backup of your saves. This beta needs hardware testing.
 """
 
 

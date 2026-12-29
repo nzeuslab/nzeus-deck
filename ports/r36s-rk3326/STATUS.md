@@ -1,7 +1,6 @@
 # Status: R36S (RK3326) port
 
-Updated 2026-12-01. **Release: v1.0-beta.5-rk3326** (its own download, next to the
-HiChip one).
+**[NZEUS Deck 1.0 Beta 6](https://github.com/nzeuslab/nzeus-deck/releases/tag/v1.0-beta.6)** includes the combined Windows installer and a separate RK3326 ZIP. The hardware results below are from earlier builds. The final Beta 6 packages have been checked on a PC and still need testing on the handheld.
 
 Tested on an **XRetro Engine XRE3326W**: Rockchip RK3326, board marked
 **R36S-V12** (dated 2023-08-18), power chip RK817, 1 GB RAM. Linux 7.2 + Debian 12
@@ -42,13 +41,13 @@ The local RK3326 test ZIP for board R36S-V12 includes its own U-Boot loader. On 
 
 The installer also has a **Use a working card instead** option for the original-card and ArkOS4Clone paths. The packaged-loader path requires a first cold-boot test on the R36S-V12 before release.
 
-## Install the published beta 5 release
+## Install
 
 You need a Windows PC, the console's **original SD card** (only read, never
 changed) and a **spare microSD card of 16 GB or more** (erased).
 
-1. Download and unzip `NZEUS-Deck-v1.0-beta.5-rk3326-R36S-RK3326.zip`.
-2. Double-click **install-new-card.bat** (Windows asks once for administrator rights).
+1. Download and extract `NZEUS-Deck-Setup-v1.0-beta.6-Windows.zip` or `NZEUS-Deck-v1.0-beta.6-R36S-RK3326.zip`.
+2. Open **NZEUS Deck Setup.exe**, choose **Rockchip RK3326**, then **Fresh install on a spare card**. If you downloaded the separate Rockchip ZIP, run **install-new-card.bat**.
 3. Put the console's **original** card in the card reader when asked. The installer
    copies the console's own start-up files off it (only reading), then asks you to
    take it out. Keep it safe: it is your way back to the console's own system.
@@ -57,7 +56,7 @@ changed) and a **spare microSD card of 16 GB or more** (erased).
 5. Put the new card in the console's OS slot (TF1) and switch it on. The first start
    takes a little longer (it makes the data area fill the card).
 
-Updating later: **install.bat** with the NZEUS card in the reader. Your files stay.
+For an update, back up your saves, insert the existing NZEUS card and choose **Update existing NZEUS card**. The separate ZIP uses **install.bat** for updates.
 
 Back to the console's own system: put the original card back in.
 

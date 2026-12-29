@@ -4,12 +4,12 @@ Turn a cheap R36S handheld into a pocket Linux computer. NZEUS Deck runs Linux 7
 
 ## Which console do you have?
 
-**Check the marking on the board first.** Each console has its own download:
+**Check the marking on the board first.** [Beta 6 Windows Setup](https://github.com/nzeuslab/nzeus-deck/releases/download/v1.0-beta.6/NZEUS-Deck-Setup-v1.0-beta.6-Windows.zip) supports both boards. Extract the full ZIP and run `NZEUS Deck Setup.exe`. Select the board below. You can also use the separate downloads with the linked guides.
 
 | Printed on the board | Chip | Download | Install guide |
 |---|---|---|---|
-| **HC16E3100V20** (R36S V2.7 clone) | HiChip E3100 (MIPS) | [**Latest release**](https://github.com/nzeuslab/nzeus-deck/releases/latest) | [INSTALL.md](INSTALL.md) |
-| **R36S-V12** (e.g. XRetro Engine XRE3326W) | Rockchip RK3326 (64-bit ARM) | [**v1.0-beta.5-rk3326**](https://github.com/nzeuslab/nzeus-deck/releases/tag/v1.0-beta.5-rk3326) | [RK3326 guide](ports/r36s-rk3326/STATUS.md#install) |
+| **HC16E3100V20** (R36S V2.7 clone) | HiChip E3100 (MIPS) | [HiChip ZIP](https://github.com/nzeuslab/nzeus-deck/releases/download/v1.0-beta.6/NZEUS-Deck-v1.0-beta.6.zip) | [INSTALL.md](INSTALL.md) |
+| **R36S-V12** (e.g. XRetro Engine XRE3326W) | Rockchip RK3326 (64-bit ARM) | [Rockchip ZIP](https://github.com/nzeuslab/nzeus-deck/releases/download/v1.0-beta.6/NZEUS-Deck-v1.0-beta.6-R36S-RK3326.zip) | [RK3326 guide](ports/r36s-rk3326/STATUS.md#install) |
 
 The older V2.6 clone is unsupported, and other Rockchip R36S boards have not been tried. On the RK3326, Wi-Fi (RTL8821CU dongle) and the App Store work; Retro Games is not ready for it yet: [what works there](ports/r36s-rk3326/STATUS.md).
 
@@ -23,7 +23,7 @@ For the RK3326, follow the [RK3326 guide](ports/r36s-rk3326/STATUS.md#install) i
 
 Use a **spare SD card (8 GB or larger)**. **The installer erases the spare card**, so back it up first if it contains anything you want to keep.
 
-1. Download and unzip NZEUS Deck. Run **install-new-card.bat**.
+1. Extract the HiChip ZIP and run **install-new-card.bat**. In the combined installer, select **HiChip E3100** and **Fresh install on a spare card**.
 2. Insert the console’s original card when asked. The installer reads its board file and leaves the original card as it was.
 3. Swap in the spare card when asked and follow the erase prompt. Put the finished card in the console and turn it on.
 
