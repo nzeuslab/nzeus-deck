@@ -577,8 +577,7 @@ the TSV header format, and how the emulator test batches and caches its runs.
 
 ## 13. NZEUS apps: programs that are not in Debian (added 2026-11-28)
 
-Status: **asked for by the owner on 2026-11-28** (the rules below are his).
-First user: a community PlayStation emulator, `github.com/hedgeg0d/nzeus-pcsx4all`
+The first package is [@hedgeg0d’s PlayStation emulator](https://github.com/hedgeg0d/nzeus-pcsx4all)
 (GPL v3). More emulators by the same developer may follow (Mega Drive, NES, SNES,
 Game Boy).
 

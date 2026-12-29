@@ -324,8 +324,8 @@ ever contains one of them (the PC test proves that with two broken builds).
 
 ## Tests on the PC (cloud run 2026-10-10)
 
-Rebased onto main 2026-10-10 evening (branch `claude/usbhost-rebased`, home PC,
-WSL as root): `test-usbhost-pc.sh` **179/179** with the boot BusyBox (no fuller
+After the 2026-10-10 rebase onto main, `test-usbhost-pc.sh` passed
+**179/179** checks under WSL as root with the boot BusyBox (no fuller
 BusyBox with `od` on this PC, so the BusyBox-ash Wi-Fi round was skipped), incl.
 the new USB-network checks (stopped before host mode, not restarted while host,
 rescue gadget first then `nzeus-usbnet-boot` once, refused while usbnet-up is

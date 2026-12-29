@@ -68,7 +68,7 @@ rm -f $B/shots/*.ppm
 set +e
 $B/vt_test $B/shots $CLAUDE_ARG
 RESULT=$?
-rm -rf /tmp/claude-fake-home                     # what Claude Code wrote there (no login)
+rm -rf /tmp/claude-fake-home                     # disposable test profile (no login)
 set -e
 mkdir -p "$WIN/reports/gui"
 python3 - "$B/shots" "$WIN/reports/gui" <<'PY'

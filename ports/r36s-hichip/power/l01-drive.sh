@@ -1,5 +1,5 @@
-# Power-off EXPERIMENT 2 (2026-10-10), see pin-drive.c. Run while I watch:
-# drives L01 (the stock device tree's "power-pin") low for up to 5 s; the
+# Power-off EXPERIMENT 2 (2026-10-10), see pin-drive.c. Monitor the console during this test.
+# The test drives L01 (the stock device tree's "power-pin") low for up to 5 s; the
 # console switching off during the hold is the hoped-for result. Only GPIO
 # L01 (bit 1) is touched; nothing is mounted or written.
 case "$(uname -r)" in

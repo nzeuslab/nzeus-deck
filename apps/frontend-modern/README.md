@@ -116,7 +116,7 @@ Doesn't work yet:
 - The factory FAT partition only holds boot files and is not shown inside
   NZEUS (an old `sdcard-ro` link from earlier versions is removed at start).
 
-## Build (my PC, WSL)
+## Build on Windows with WSL
 
 ```
 wsl -d Ubuntu -- bash scripts/build_nzeus_modern.sh

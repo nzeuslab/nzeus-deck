@@ -1,6 +1,6 @@
-# Power-off EXPERIMENT (2026-10-10), see pin-drive.c. Run while I watch
-# the console: it may switch off during the 15 s hold (that is a result, not a
-# failure). First unbinds the nzeus-r36s-power driver for this boot only, so
+# Power-off EXPERIMENT (2026-10-10), see pin-drive.c. Monitor the console during this test.
+# A shutdown during the 15 s hold is an expected result.
+# The test unbinds the nzeus-r36s-power driver for this boot only, so
 # the kernel's own button watcher cannot start a shutdown when it sees L14 low
 # (battery sysfs and KEY_POWER come back at the next boot). Nothing is mounted
 # or written; only GPIO L14 (bit 14) is touched.

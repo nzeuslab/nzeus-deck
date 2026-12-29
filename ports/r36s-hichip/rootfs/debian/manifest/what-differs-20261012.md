@@ -48,14 +48,14 @@ Added on the live card by hand after that image (docs):
 | `/etc/localtime` | - | - | link (checked by target: /usr/share/zoneinfo/<my local zone>) | NEVER (the card's setting wins) |
 | `/etc/motd` | 7ab87826a8fb | - | unknown-live-hash (source changed 2026-10-10T22:39, after the live image) | read live hash first (collect) |
 | `/etc/nzeus-rootfs-release` | 67fb8d071107 | - | unknown-live-hash | NEVER (build stamp of the image; the card's own stays) |
-| `/etc/nzeus/autostart-modern` | 517ca56973c4 | - | unknown-live-hash (source changed 2026-10-10T21:40, after the live image) | NEVER (my switch (Deck autostart)) |
+| `/etc/nzeus/autostart-modern` | 517ca56973c4 | - | unknown-live-hash (source changed 2026-10-10T21:40, after the live image) | NEVER (preserve the Deck autostart setting) |
 | `/etc/nzeus/inputrc` | 608a495a0400 | - | unknown-live-hash (source unchanged since the live image) | read live hash first (collect) |
 | `/etc/nzeus/sdroot.conf` | 2eb021ae0c8c | - | unknown-live-hash (source unchanged since the live image) | read live hash first (collect) |
-| `/etc/nzeus/usbnet-at-boot` | 4d6beb937c70 | - | unknown-live-hash (source changed 2026-10-10T21:32, after the live image) | NEVER (my switch (deleting it turns the USB network off)) |
+| `/etc/nzeus/usbnet-at-boot` | 4d6beb937c70 | - | unknown-live-hash (source changed 2026-10-10T21:32, after the live image) | NEVER (preserve the USB network boot setting) |
 | `/etc/profile.d/nzeus.sh` | 866b6cfa0afc | - | unknown-live-hash (source unchanged since the live image) | read live hash first (collect) |
 | `/etc/sysctl.d/90-nzeus.conf` | 2de1f1d3d130 | - | unknown-live-hash (source unchanged since the live image) | read live hash first (collect) |
 | `/etc/timezone` | 2f96218f000b | - | unknown-live-hash | NEVER (the card's setting wins) |
-| `/root/.ssh/authorized_keys` | 5d922aaa8524 | - | unknown-live-hash | NEVER (my SSH keys on the card win) |
+| `/root/.ssh/authorized_keys` | 5d922aaa8524 | - | unknown-live-hash | NEVER (preserve the SSH keys on the card) |
 | `/usr/bin/scp` | - | - | link (checked by target: ../local/sbin/dropbearmulti-modern) | nothing |
 | `/usr/local/bin/nzeus-deck` | ff76694208ac | - | unknown-live-hash (source changed 2026-10-11T14:37, after the live image) | read live hash first (collect) |
 | `/usr/local/bin/nzeus-modern` | 3bf416e9b542 | 3bf416e9 (prefix) | same | nothing |
@@ -128,11 +128,11 @@ Image 197, live (docs) 193.
 - Recorded on the live card, not in the image (0): none
 - Different versions (0): none
 
-## How a real sync would run (NOT done here)
+## Sync procedure (dry run only)
 
-1. I connect the console; fresh read-only `collect` output replaces the docs-based column.
-2. Re-run `plan`; only `differs`/`missing-on-live` rows with a copy action are candidates.
-3. I approve the list. Old copies are saved to `/data/nzeus/sync-backup-DATE` first;
-   every copied file is read back by hash; nothing in `/data` is changed otherwise.
-4. Start-up files only while I watch a restart (lab rule 6); the app
-   via the signed updater with its 60-second watcher. Never a raw device write.
+1. Connect the console and replace the documented values with fresh read-only `collect` output.
+2. Run `plan` again. Only consider `differs` or `missing-on-live` rows with a copy action.
+3. Get owner approval for the list. Back up existing files to `/data/nzeus/sync-backup-DATE` first.
+   Verify each copy by reading it back and comparing hashes. Leave other files in `/data` untouched.
+4. Change startup files only with someone present to monitor the restart. Use the signed
+   updater and its 60-second check for the app. Never write directly to a raw device.

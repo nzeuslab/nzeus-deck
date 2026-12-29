@@ -1,25 +1,23 @@
 # Copy-and-go installer Implementation Plan
 
-**Goal:** A stranger with a green R36S V2.7 (HiChip E3100) downloads one zip, double-clicks `install.bat`, and their console boots NZEUS Deck; `uninstall.bat` puts it back.
+**Goal:** An owner of a green R36S V2.7 (HiChip E3100) downloads one zip, double-clicks `install.bat`, and their console boots NZEUS Deck; `uninstall.bat` puts it back.
 
-**Architecture:** A public kernel whose initramfs runs a new "fatroot" path. It finds the FAT32 partition behind the scrambled sector 0, loop-mounts `nzeus/nzroot.img` as `/` and `nzeus/nzdata.img` as `/data`, and exposes the FAT32 at `/sdcard`. A Windows PowerShell installer unscrambles sector 0, copies 4 files with read-back checks, and scrambles it again. `make-release.sh` (WSL, my PC) builds every piece and the zip.
+**Architecture:** A public kernel whose initramfs runs a new "fatroot" path. It finds the FAT32 partition behind the scrambled sector 0, loop-mounts `nzeus/nzroot.img` as `/` and `nzeus/nzdata.img` as `/data`, and exposes the FAT32 at `/sdcard`. A Windows PowerShell installer unscrambles sector 0, copies 4 files with read-back checks, and scrambles it again. `make-release.sh` (WSL) builds every piece and the zip.
 
 **Tech Stack:** C (static mipsel, plus x86 for tests), BusyBox ash, Python 3 (tests, packaging), Windows PowerShell 5.1, WSL Ubuntu (mipsel-linux-gnu toolchain, qemu-mipsel, e2fsprogs, dosfstools, mtools).
 
 **Spec:** `docs/specs/2026-11-18-copy-and-go-installer-design.md` (approved 2026-11-18)
 
 ## Global Constraints
-- Repo: this repository (nzeus-public). The private repo `R36S` is **read-only** for this work: inputs may be read from it, nothing is written there.
+- Keep private build inputs read-only and outside the public repository.
 - Never write NOR. Never write a real card from any test. Build scripts never flash, upload or reboot.
 - Sector-0 scramble: every 4 bytes XOR `EF BE AD DE` (the same operation both ways).
 - Card layout on FAT32: `cubegm/advapi32.dll`, `cubegm/ApplicationFrame.dll`, `nzeus/nzroot.img` (3,758,096,384 B = 3.5 GiB), `nzeus/nzdata.img` (1,073,741,824 B = 1 GiB), `nzeus/backup/{advapi32.dll,ApplicationFrame.dll,SHA256SUMS}`, `nzeus/VERSION`, `nzeus/install-log.txt`.
 - Never replace `cubegm/Bubbles.scr`.
 - Nothing from the maker in the zip or in git: stock kernel, factory AVP firmware, device trees from the card, NOR dumps, `driver_r36sx*.so`, the wrapper key.
-- Private inputs come only through env vars: `NZ_NOR_BACKUP` (my NOR backup, private), `NZ_KERNEL_TREE`, `NZ_PORT_WORK`, `NZ_STOCK_CUBEGM`.
+- Private inputs come only through env vars: `NZ_NOR_BACKUP` (private NOR backup), `NZ_KERNEL_TREE`, `NZ_PORT_WORK`, `NZ_STOCK_CUBEGM`.
 - Generic image: `NZ_NO_AUTHORIZED_KEYS=1`, and `privacy-scan-image.sh` must pass.
 - Free space needed on the card: nzroot + nzdata + 100 MiB = 4,937,744,384 B on a fresh install.
-- Commits are local only. I push and publish myself (R36S rule 9).
-- Comments are short and plain (I'm learning).
 
 ## Review Focus
 1. **Card pulled out or PC sleeps half-way through install:** the card must never stay unscrambled with half-copied files. A rerun must finish or roll back. Test: `test_install_resumes_after_interrupt` (Task 6).
@@ -113,7 +111,7 @@
 **Files:** Create `make-release.sh`, `tools/check-release.py`, `INSTALL.md`, `release-files/README.txt`, `release-files/SOURCE.txt` (GPL: repo URL, commit, linux-hichip commit, BusyBox/e2fsprogs/Dropbear versions + download URLs and sha256).
 **Interfaces:** Consumes Tasks 1–6. Produces `dist/NZEUS-Deck-<version>.zip` + `dist/SHA256SUMS`. Version = `git describe --always --dirty`; refuses to build when dirty.
 - Zip layout: `install.bat`, `uninstall.bat`, `installer/*`, `r36s_card.py`, `INSTALL.md`, `README.txt`, `SOURCE.txt`, `LICENSE`, `card/cubegm/{advapi32.dll,ApplicationFrame.dll}`, `card/nzeus/{nzroot.img,nzdata.img,VERSION}`.
-- [ ] Step 1: `check-release.py ZIP` checks: `exact_file_list`, `sha256sums_match`, `images_privacy_scan_clean` (runs `privacy-scan-image.sh` on both images), `no_maker_files` (no zip member's SHA-256 equals any file in `$NZ_STOCK_CUBEGM`, a folder holding the stock card's original `cubegm/` files from my backup), `no_nor_dump_or_key`, `zip_size_under_250MB`.
+- [ ] Step 1: `check-release.py ZIP` checks: `exact_file_list`, `sha256sums_match`, `images_privacy_scan_clean` (runs `privacy-scan-image.sh` on both images), `no_maker_files` (no zip member's SHA-256 equals any file in `$NZ_STOCK_CUBEGM`, a folder holding the stock card's original `cubegm/` files from the stock backup), `no_nor_dump_or_key`, `zip_size_under_250MB`.
 - [ ] Step 2: Run on a deliberately bad zip (`--self-test` builds one with a fake key and an extra file). Expected: both caught.
 - [ ] Step 3: Implement `make-release.sh` (calls Tasks 3–5 builds, copies the installer, zips with `-9`). Write `INSTALL.md` (Windows: 4 steps; Mac/Linux: `sudo python3 r36s_card.py open /dev/diskN`, copy `card/*`, `close`).
 - [ ] Step 4: Run `bash make-release.sh && python3 tools/check-release.py dist/NZEUS-Deck-*.zip`. Expected: all PASS.
@@ -124,9 +122,11 @@
 - [ ] Step 2: End-to-end on a fake card: `make_fake_card` 16 GiB sparse, scrambled, with fake `cubegm/{advapi32.dll,Bubbles.scr,ApplicationFrame.dll}` → run `install.ps1 -DiskImage` (via the folder seam for files) → run x86 `nz-fatroot attach` on the result with sudo → `/newroot/etc/os-release` says Debian 12 → uninstall → whole image SHA-256 equals the start.
 - [ ] Step 3: Write `docs/TEST-REPORT-2026-11.md` with every count. Commit.
 
-### Task 9: Hardware test (I'm present, every boot watched)
+### Task 9: Supervised hardware test
+
+Monitor every boot in person.
 **Files:** the checklist, filled in as it runs (kept as a private lab log; the public summary is `docs/TEST-REPORT-2026-11.md`).
-- [ ] Step 1: I insert a spare microSD (≥ 16 GB). Identify it by CID and size (never by disk number alone). Write a backup image of a stock card to it, read it back, SHA-256 compare.
+- [ ] Step 1: Insert a spare microSD (≥ 16 GB). Identify it by CID and size (never by disk number alone). Write a backup image of a stock card to it, read it back, SHA-256 compare.
 - [ ] Step 2: The card in BLACK → stock system boots (photo).
 - [ ] Step 3: Extract the release zip into a new folder → double-click `install.bat` → follow only its text.
 - [ ] Step 4: Card in BLACK, power on → home screen within 2 minutes (photo); speaker plays; Wi-Fi dongle joins; a file copied to `/sdcard` shows on the PC later; power-off; restart.

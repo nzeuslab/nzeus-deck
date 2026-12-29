@@ -1,16 +1,12 @@
 # NZEUS Deck security review, November 2026
 
-*Naser Ashknani, NZEUS LAB. Reviewed: NZEUS Deck at commit `43ce9f3` (v1.0-beta.2).*
+*NZEUS Deck v1.0-beta.2, commit `43ce9f3`. Naser Ashknani of NZEUS LAB
+set the scope, selected the fixes and tested them on his console.*
 
-*I chose what to review and decided what to fix. Claude Code did most of the
-code reading and wrote the fixes and the tests. I tested the fixes on my own
-console.*
-
-I reviewed NZEUS Deck's network-facing code and the code that handles
-untrusted files, looking for ways another person could take over a console
-or read its owner's data. Each problem below was **confirmed by a test that
-fails on the old code** and passes on the fixed code. The tests are in this
-repository, so anyone can re-run them.
+The review covered network connections and untrusted files that could expose
+the owner's data or let someone take control of the console. The repository
+includes tests that reproduce each issue on the original code and verify
+the fixes where available.
 
 ## What was in scope
 

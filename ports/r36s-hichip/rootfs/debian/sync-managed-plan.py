@@ -2,17 +2,17 @@
 """sync-managed-plan.py - DRY-RUN ONLY plan for a managed-file SYNC of the SD Debian.
 
 Why: a full reinstall of the nzroot image would also reset the card's Linux
-area, and my /data must never be erased. A SYNC copies only the
+area, and /data must never be erased. A SYNC copies only the
 NZEUS-managed files that differ, nothing else, no packages.
 
 This program NEVER touches the console or a card. It has no network code and
-runs no commands. It only reads JSON files and prints/writes a plan. Doing
-the plan is a separate step I approve, with the console connected, using
-the project's verified update path (backup, copy, readback, restart watch).
+runs no commands. It only reads JSON files and prints/writes a plan. Applying
+the plan requires separate owner approval, a connected console and the
+verified update process (backup, copy, readback and restart monitoring).
 
   sync-managed-plan.py collect PROVENANCE.json
-      print the READ-ONLY shell command to run on the console (by a person or
-      the approved session tool) to list hashes of the managed paths. Its
+      print the READ-ONLY shell command to run on the console
+      to list hashes of the managed paths. Its
       output, saved as a text file, is the LIVE file for "plan".
   sync-managed-plan.py plan PROVENANCE.json LIVE.txt [--out PLAN.md]
       compare the image's managed files with the live hashes; write the plan.
@@ -25,19 +25,18 @@ Exit 0 always for a successfully written plan; the plan itself says what differs
 import json
 import sys
 
-# Paths a sync must never write, even if they differ: my state or per-card
+# Paths a sync must never write, even if they differ: user state or per-card
 # identity (the card keeps its own; the image copy is a fresh-card default).
 NEVER_SYNC = {
-    "/root/.ssh/authorized_keys": "my SSH keys on the card win",
+    "/root/.ssh/authorized_keys": "preserve the SSH keys on the card",
     "/etc/nzeus-rootfs-release": "build stamp of the image; the card's own stays",
     "/etc/timezone": "the card's setting wins",
     "/etc/localtime": "the card's setting wins",
-    "/etc/nzeus/usbnet-at-boot": "my switch (deleting it turns the USB network off)",
-    "/etc/nzeus/autostart-modern": "my switch (Deck autostart)",
+    "/etc/nzeus/usbnet-at-boot": "preserve the USB network boot setting",
+    "/etc/nzeus/autostart-modern": "preserve the Deck autostart setting",
     "/etc/hostname": "the card's setting wins",
 }
-# Start-up scripts: changing them changes the next boot. Lab rule 6:
-# start-up changes only while I watch a restart.
+# Startup changes affect the next boot. Monitor the restart in person.
 STARTUP_PREFIXES = ("/etc/init.d/", "/etc/inittab", "/etc/fstab", "/usr/local/sbin/nzeus-",
                     "/etc/sysctl.d/", "/etc/default/")
 
@@ -118,7 +117,7 @@ def action(p, state):
     startup = p.startswith(STARTUP_PREFIXES)
     a = "copy (backup old -> /data/nzeus/sync-backup-DATE, readback)"
     if startup:
-        a += "; START-UP FILE: only with me watching a restart"
+        a += " - START-UP FILE: monitor the restart in person"
     if p == "/usr/local/bin/nzeus-modern":
         a += "; app: use the signed updater + 60-s watcher"
     return a
@@ -184,14 +183,14 @@ def report(prov, live, title, unknown_default, live_pk=None, extra=None, since=N
         L.append("- Different versions (%d): %s" % (len(ver), ", ".join(
             "%s %s -> %s" % (n, live_pk[n]["version"], img[n]) for n in ver) or "none"))
     L.append("")
-    L.append("## How a real sync would run (NOT done here)")
+    L.append("## Sync procedure (dry run only)")
     L.append("")
-    L.append("1. I connect the console; fresh read-only `collect` output replaces the docs-based column.")
-    L.append("2. Re-run `plan`; only `differs`/`missing-on-live` rows with a copy action are candidates.")
-    L.append("3. I approve the list. Old copies are saved to `/data/nzeus/sync-backup-DATE` first;")
-    L.append("   every copied file is read back by hash; nothing in `/data` is changed otherwise.")
-    L.append("4. Start-up files only while I watch a restart (lab rule 6); the app")
-    L.append("   via the signed updater with its 60-second watcher. Never a raw device write.")
+    L.append("1. Connect the console and replace the documented values with fresh read-only `collect` output.")
+    L.append("2. Run `plan` again. Only consider `differs` or `missing-on-live` rows with a copy action.")
+    L.append("3. Get owner approval for the list. Back up existing files to `/data/nzeus/sync-backup-DATE` first.")
+    L.append("   Verify each copy by reading it back and comparing hashes. Leave other files in `/data` untouched.")
+    L.append("4. Change startup files only with someone present to monitor the restart. Use the signed")
+    L.append("   updater and its 60-second check for the app. Never write directly to a raw device.")
     return "\n".join(L) + "\n"
 
 
