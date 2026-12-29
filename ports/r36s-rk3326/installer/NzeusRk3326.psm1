@@ -10,8 +10,11 @@
 #   p2 "root"  1056768 +8 GiB  the NZEUS system (ext4 image from the release)
 #   p3 "nzdata" 17833984..end  a small ext4 labelled nzgrow: the console makes a new one over
 #                           the whole partition on its first start (nzeus-datamount)
-# Nothing of the maker is shipped: Save-RkConsoleFiles copies the loader and the boot
-# partition off the user's own original card (only read) into installer\your-console.
+# The standalone release includes its own loader and boot partition. As an alternative,
+# Save-RkConsoleFiles copies these files off the user's original card (only read).
+# Original card gone ("loader-only", Save-RkLoaderOnly): the loader comes off another
+# card that starts the console (e.g. ArkOS4Clone, whose loader runs boot.ini), p1 is the
+# release's empty FAT (card/loader-only/boot-empty.img) and gets NZEUS's boot.ini.
 #
 # Every function takes -Path: a disk ("\\.\PhysicalDrive3", needs admin) or, for the
 # PC tests, a plain image file. Every write is read back and compared.
@@ -83,6 +86,28 @@ function Get-DiskBytes([string]$Path, [long]$SizeBytes = -1) {
     throw "give the card's size for $Path."
 }
 
+# Only the selected physical target is prepared. A RAW disk has no old table to clear.
+function Initialize-RkTargetDisk([int]$Number, [long]$SizeBytes) {
+    Send-RkProgress "Checking disk $Number before erasing" 0
+    try { $disk = Get-Disk -Number $Number -ErrorAction Stop }
+    catch { throw "Finding disk ${Number}: $($_.Exception.Message)" }
+    if (-not $disk -or $disk.IsBoot -or $disk.IsSystem -or
+        -not (Test-RkCardBus ([string]$disk.BusType)) -or $disk.Size -ne $SizeBytes) {
+        throw "Preparing disk ${Number}: the selected SD card changed or is no longer present. Refresh the card list."
+    }
+    if ($disk.IsOffline -or $disk.IsReadOnly) {
+        throw "Preparing disk ${Number}: Windows lists the selected SD card as offline or read-only."
+    }
+    if ($disk.PartitionStyle -ne "RAW") {
+        Send-RkProgress "Running Windows Clear-Disk on disk $Number" 0
+        try { Clear-Disk -Number $Number -RemoveData -RemoveOEM -Confirm:$false -ErrorAction Stop }
+        catch { throw "Clearing partitions on disk ${Number}: $($_.Exception.Message)" }
+        Write-RkInstallLog "Windows Clear-Disk returned successfully."
+    } else {
+        Write-RkInstallLog "Disk $Number is RAW. Skipping Clear-Disk."
+    }
+}
+
 # ---------------------------------------------------------------- the partition table
 
 # The GPT entries on a card (number, type, first, last, attributes, name), or $null.
@@ -120,6 +145,11 @@ function Get-RkCardKind([string]$Path) {
     if ($p3.Name -eq "nzdata") { return "nzeus" }
     return "original"
 }
+
+# Big enough for the new card? A card sold as "16 GB" holds about 14.4-14.9 GB the way
+# Windows counts (1 GB = 1024 x 1024 x 1024 bytes), so the line is at 14 GB, not 15 or 16
+# (at 15 every real 16 GB card was left out). NZEUS itself needs about 10.2 GB (New-RkGpt).
+function Test-RkCardSize([long]$Bytes) { return $Bytes -ge 14GB }
 
 # A complete GPT for a card of $TotalSectors: returns the first 34 sectors (protective
 # MBR + header + entries) and the last 33 (entries + backup header).
@@ -196,6 +226,7 @@ function Save-RkConsoleFiles([string]$Path, [string]$Dest) {
         throw "the card's boot partition is not FAT. Nothing was copied."
     }
     New-Item -ItemType Directory -Force $Dest | Out-Null
+    Remove-Item -LiteralPath (Join-Path $Dest "loader-only.txt") -ErrorAction SilentlyContinue   # (the original card wins)
     [IO.File]::WriteAllBytes((Join-Path $Dest "bootarea.bin"), $area)
     [IO.File]::WriteAllBytes((Join-Path $Dest "boot.img"), $boot)
     Set-Content -LiteralPath (Join-Path $Dest "card-info.txt") -Encoding ASCII -Value @(
@@ -205,15 +236,57 @@ function Save-RkConsoleFiles([string]$Path, [string]$Dest) {
     return "The console's start-up files were copied (the original card was only read)."
 }
 
-# "" when $Dir holds usable console files, else the reason.
+# "" when $Dir holds usable console files, else the reason. Two kinds (Get-RkConsoleMode):
+#   "maker"       bootarea.bin + boot.img, off the console's original card
+#   "loader-only" bootarea.bin + loader-only.txt, off another card that starts this console
+#                 (e.g. ArkOS4Clone) when the original card is gone: see Save-RkLoaderOnly
 function Test-RkConsoleFiles([string]$Dir) {
-    $a = Join-Path $Dir "bootarea.bin"; $b = Join-Path $Dir "boot.img"
-    if (-not (Test-Path -LiteralPath $a) -or -not (Test-Path -LiteralPath $b)) { return "not saved yet" }
+    $a = Join-Path $Dir "bootarea.bin"; $b = Join-Path $Dir "boot.img"; $o = Join-Path $Dir "loader-only.txt"
+    $only = Test-Path -LiteralPath $o
+    if (-not (Test-Path -LiteralPath $a) -or (-not $only -and -not (Test-Path -LiteralPath $b))) { return "not saved yet" }
     if ((Get-Item -LiteralPath $a).Length -ne ($Script:BootAreaLast - $Script:BootAreaFirst + 1) * 512) { return "bootarea.bin has the wrong size" }
-    if ((Get-Item -LiteralPath $b).Length -ne [long]$Script:P1Sectors * 512) { return "boot.img has the wrong size" }
+    if (-not $only -and (Get-Item -LiteralPath $b).Length -ne [long]$Script:P1Sectors * 512) { return "boot.img has the wrong size" }
     $why = Test-RkBootArea ([IO.File]::ReadAllBytes($a))
     if ($why) { return "bootarea.bin has $why" }
     return ""
+}
+
+function Get-RkConsoleMode([string]$Dir) {
+    if (Test-Path -LiteralPath (Join-Path $Dir "loader-only.txt")) { return "loader-only" }
+    return "maker"
+}
+
+# "" when the card at $Path has a Rockchip start-up loader at the usual places (whatever
+# its partition table: ArkOS-style cards use an old MBR one), else the reason. Only reads.
+function Test-RkLoaderCard([string]$Path) {
+    $fs = Open-Disk $Path $false
+    try { $area = Read-Sectors $fs $Script:BootAreaFirst ($Script:BootAreaLast - $Script:BootAreaFirst + 1) }
+    catch { return "it could not be read ($($_.Exception.Message))" }
+    finally { $fs.Close() }
+    return (Test-RkBootArea $area)
+}
+
+# When the console's original card is gone: copies ONLY the start-up loader (sectors
+# 34-32767) off another card that starts this console, e.g. one made with ArkOS4Clone
+# (github.com/lcdyk0517/arkos4clone). That card is only read. Its loader runs boot.ini
+# from the first partition, so a card made this way gets NZEUS's boot.ini (see
+# Install-RkBootFiles) and an empty boot partition from the release instead of boot.img.
+function Save-RkLoaderOnly([string]$Path, [string]$Dest) {
+    $kind = Get-RkCardKind $Path
+    if ($kind -eq "original") { throw "this is the console's original card: use it the normal way. Nothing was copied." }
+    if ($kind -eq "nzeus") { throw "this card already has NZEUS on it: to update it use install.bat. Nothing was copied." }
+    $fs = Open-Disk $Path $false
+    try { $area = Read-Sectors $fs $Script:BootAreaFirst ($Script:BootAreaLast - $Script:BootAreaFirst + 1) } finally { $fs.Close() }
+    $why = Test-RkBootArea $area
+    if ($why) { throw "this card has ${why}: it can't start an R36S RK3326. Nothing was copied." }
+    New-Item -ItemType Directory -Force $Dest | Out-Null
+    Remove-Item -LiteralPath (Join-Path $Dest "boot.img") -ErrorAction SilentlyContinue   # (never mix two cards' files)
+    [IO.File]::WriteAllBytes((Join-Path $Dest "bootarea.bin"), $area)
+    Set-Content -LiteralPath (Join-Path $Dest "loader-only.txt") -Encoding ASCII -Value @(
+        "copied $(Get-Date -Format s): only the start-up loader, from a card that was not the original",
+        "bootarea.bin sha256 $(Get-Sha (Join-Path $Dest 'bootarea.bin'))")
+    Remove-Item -LiteralPath (Join-Path $Dest "card-info.txt") -ErrorAction SilentlyContinue
+    return "The start-up loader was copied (that card was only read)."
 }
 
 # ---------------------------------------------------------------- step 2: the new card
@@ -227,6 +300,41 @@ function Get-ReleaseSums([string]$Release) {
     return $sums
 }
 
+# Recognize an advertised standalone release even if a boot file is missing.
+function Test-RkStandaloneRelease([string]$Release) {
+    if (Test-Path -LiteralPath (Join-Path $Release "card/standalone")) { return $true }
+    $sums = Get-ReleaseSums $Release
+    return ($sums.ContainsKey("card/standalone/bootarea.bin") -or $sums.ContainsKey("card/standalone/boot.img"))
+}
+
+# Both standalone boot images have fixed sizes and must be valid before any erase.
+function Assert-RkStandaloneImage([string]$File, [long]$Size, [string]$Sha) {
+    $src = $in = $hasher = $null
+    try {
+        if (-not $Sha) { throw "checksum is missing from card/SHA256SUMS." }
+        if (-not (Test-Path -LiteralPath $File -PathType Leaf)) { throw "file is missing. Extract the entire ZIP again." }
+        $src = [IO.File]::OpenRead($File)
+        $in = New-Object IO.Compression.GZipStream($src, [IO.Compression.CompressionMode]::Decompress)
+        $hasher = [Security.Cryptography.SHA256]::Create()
+        $buf = New-Object byte[] 4MB
+        [long]$total = 0
+        while (($n = $in.Read($buf, 0, $buf.Length)) -gt 0) {
+            $total += $n
+            if ($total -gt $Size) { throw "image has the wrong size." }
+            [void]$hasher.TransformBlock($buf, 0, $n, $null, 0)
+        }
+        if ($total -ne $Size) { throw "image has the wrong size." }
+        [void]$hasher.TransformFinalBlock($buf, 0, 0)
+        $hex = ($hasher.Hash | ForEach-Object { $_.ToString("x2") }) -join ""
+        if ($hex -ne $Sha) { throw "SHA-256 verification failed. Extract the entire ZIP again." }
+    } catch { throw "Checking packaged $(Split-Path $File -Leaf): $($_.Exception.Message)" }
+    finally {
+        if ($hasher) { $hasher.Dispose() }
+        if ($in) { $in.Dispose() }
+        if ($src) { $src.Dispose() }
+    }
+}
+
 # Writes $data (bytes) at $sector and reads it back.
 function Write-Checked($fs, [long]$sector, [byte[]]$data) {
     $fs.Position = $sector * 512
@@ -238,14 +346,66 @@ function Write-Checked($fs, [long]$sector, [byte[]]$data) {
     }
 }
 
+# Write only local stage checkpoints. A stopped process cannot catch a Windows bugcheck.
+function Write-RkInstallLog([string]$Entry) {
+    if (-not $Script:InstallLogPath) { return }
+    try {
+        $line = "$(Get-Date -Format o)  $($Entry -replace '[\r\n]+', ' ')`r`n"
+        $data = [Text.Encoding]::UTF8.GetBytes($line)
+        $stream = [IO.FileStream]::new($Script:InstallLogPath, [IO.FileMode]::Append, [IO.FileAccess]::Write,
+            [IO.FileShare]::Read, 4096, [IO.FileOptions]::WriteThrough)
+        try {
+            $stream.Write($data, 0, $data.Length)
+            $stream.Flush($true)
+        } finally { $stream.Dispose() }
+    } catch { $Script:InstallLogPath = "" }     # a log error must not cover a storage failure
+}
+
+function Start-RkInstallLog([int]$DiskNumber, [string]$Mode, [string]$Version, [string]$Directory = "") {
+    $Script:InstallLogPath = ""
+    $Script:LastInstallStage = ""
+    try {
+        if (-not $Directory) {
+            $local = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
+            if (-not $local) { return "" }
+            $Directory = Join-Path $local "NZEUS Deck/Installer"
+        }
+        [void][IO.Directory]::CreateDirectory($Directory)
+        $name = "rk3326-$(Get-Date -Format yyyyMMdd-HHmmss)-$([guid]::NewGuid().ToString('N').Substring(0, 8)).log"
+        $Script:InstallLogPath = Join-Path $Directory $name
+        Write-RkInstallLog "NZEUS Deck $Version. New card install on disk $DiskNumber ($Mode). ERASE confirmed."
+    } catch { $Script:InstallLogPath = "" }
+    return $Script:InstallLogPath
+}
+
+# Progress used by the GUI and terminal. The journal keeps stage changes, not every percentage.
+# is called as each part is written ("writing the system", 0.0 .. 1.0) and read back.
+# No hook (the text installer, the tests): nothing happens.
+$Script:ProgressHook = $null
+function Set-RkProgress([scriptblock]$Hook) { $Script:ProgressHook = $Hook }
+function Send-RkProgress([string]$What, [double]$Fraction) {
+    if ($What -ne $Script:LastInstallStage) {
+        Write-RkInstallLog $What
+        $Script:LastInstallStage = $What
+    }
+    if ($Script:ProgressHook) { & $Script:ProgressHook $What $Fraction }
+}
+
 # Copies a file (or the unpacked .gz) to $sector, 4 MB at a time, and checks the
 # written sectors against $Sha (the release's SHA256SUMS). Returns the byte count.
-function Write-ImageChecked($fs, [long]$sector, [string]$File, [string]$Sha, [long]$MaxBytes) {
-    $src = [IO.File]::OpenRead($File)
-    $in = if ($File -like "*.gz") { New-Object IO.Compression.GZipStream($src, [IO.Compression.CompressionMode]::Decompress) } else { $src }
-    $buf = New-Object byte[] 4MB
+# $Label names the part for the progress hook ("the system"...).
+function Write-ImageChecked($fs, [long]$sector, [string]$File, [string]$Sha, [long]$MaxBytes, [string]$Label = "") {
+    $src = $in = $hasher = $null
     [long]$total = 0
+    $what = if ($Label) { $Label } else { Split-Path $File -Leaf }
+    $stage = "Opening $what"
     try {
+        Send-RkProgress $stage 0
+        $src = [IO.File]::OpenRead($File)
+        $in = if ($File -like "*.gz") { New-Object IO.Compression.GZipStream($src, [IO.Compression.CompressionMode]::Decompress) } else { $src }
+        $buf = New-Object byte[] 4MB
+        $stage = "Writing $what"
+        Send-RkProgress $stage 0
         $fs.Position = $sector * 512
         while ($true) {
             $fill = 0
@@ -255,50 +415,97 @@ function Write-ImageChecked($fs, [long]$sector, [string]$File, [string]$Sha, [lo
             if ($total + $fill -gt $MaxBytes) { throw "$File is bigger than its partition." }
             $fs.Write($buf, 0, $fill)
             $total += $fill
+            # (how far: the packed file's position, so it works for .gz too)
+            if ($Label) { Send-RkProgress "Writing $Label" ([double]$src.Position / [math]::Max([double]1, [double]$src.Length)) }
             if ($fill -lt $buf.Length) { break }
         }
+        $stage = "Flushing $what"
+        Send-RkProgress $stage 0
         $fs.Flush()
-    } finally { $in.Close() }
-    # read it back from the card and compare with the release's number
-    $hasher = [Security.Cryptography.SHA256]::Create()
-    $fs.Position = $sector * 512
-    [long]$left = $total
-    while ($left -gt 0) {
-        $want = [int][math]::Min([long]$buf.Length, $left)
-        $got = 0
-        while ($got -lt $want) { $n = $fs.Read($buf, $got, $want - $got); if ($n -le 0) { throw "the card ended early." }; $got += $n }
-        [void]$hasher.TransformBlock($buf, 0, $want, $null, 0)
-        $left -= $want
+        $stage = "Checking $what"
+        Send-RkProgress $stage 0
+        $hasher = [Security.Cryptography.SHA256]::Create()
+        $fs.Position = $sector * 512
+        [long]$left = $total
+        while ($left -gt 0) {
+            $want = [int][math]::Min([long]$buf.Length, $left)
+            $got = 0
+            while ($got -lt $want) { $n = $fs.Read($buf, $got, $want - $got); if ($n -le 0) { throw "the card ended early." }; $got += $n }
+            [void]$hasher.TransformBlock($buf, 0, $want, $null, 0)
+            $left -= $want
+            if ($Label) { Send-RkProgress $stage (1 - [double]$left / [math]::Max([double]1, [double]$total)) }
+        }
+        [void]$hasher.TransformFinalBlock($buf, 0, 0)
+        $hex = ($hasher.Hash | ForEach-Object { $_.ToString("x2") }) -join ""
+        if ($hex -ne $Sha) { throw "$(Split-Path -Leaf $File) read back differently from the card: it may be failing or fake. Try another card." }
+        return $total
+    } catch { throw "${stage}: $($_.Exception.Message)" }
+    finally {
+        if ($hasher) { $hasher.Dispose() }
+        if ($in) { $in.Dispose() }
+        if ($src -and $src -ne $in) { $src.Dispose() }
     }
-    [void]$hasher.TransformFinalBlock($buf, 0, 0)
-    $hex = ($hasher.Hash | ForEach-Object { $_.ToString("x2") }) -join ""
-    if ($hex -ne $Sha) { throw "$(Split-Path -Leaf $File) read back differently from the card: it may be failing or fake. Try another card." }
-    return $total
 }
 
 # Writes the whole NZEUS card at $Path (a disk with NO partitions left, or an image file
 # of $SizeBytes): the console's loader + boot partition from $ConsoleDir, then the
 # release's system and data area, then the partition table (last, so Windows only
 # sees partitions once everything else is in place). The NZEUS boot files go into p1
-# afterwards (Install-RkBootFiles), through Windows' own FAT driver.
-function Write-RkNewCard([string]$Path, [long]$SizeBytes = -1, [string]$ConsoleDir, [string]$Release) {
-    $why = Test-RkConsoleFiles $ConsoleDir
-    if ($why) { throw "the console's start-up files: $why." }
+# afterwards (Install-RkBootFiles) for copied loaders. Standalone p1 already has them.
+function Write-RkNewCard([string]$Path, [long]$SizeBytes = -1, [string]$ConsoleDir, [string]$Release, [int]$DiskNumber = -1, [switch]$Standalone) {
+    Send-RkProgress "Checking the installation files" 0
+    if (-not $Standalone) {
+        $why = Test-RkConsoleFiles $ConsoleDir
+        if ($why) { throw "the console's start-up files: $why." }
+    }
     $bytes = Get-DiskBytes $Path $SizeBytes
     $gpt = New-RkGpt ([long][math]::Floor($bytes / 512))          # (also refuses a too small card)
     $sums = Get-ReleaseSums $Release
     foreach ($k in @("card/system.img", "card/data.img")) { if (-not $sums[$k]) { throw "the release has no $k in card/SHA256SUMS." } }
-    $fs = Open-Disk $Path $true
+    if ($Standalone) {
+        $bootAreaFile = Join-Path $Release "card/standalone/bootarea.bin.gz"
+        $bootAreaSha = $sums["card/standalone/bootarea.bin"]
+        $bootAreaSize = ($Script:BootAreaLast - $Script:BootAreaFirst + 1) * 512
+        $bootFile = Join-Path $Release "card/standalone/boot.img.gz"
+        $bootSha = $sums["card/standalone/boot.img"]
+        Send-RkProgress "Checking the packaged start-up files" 0
+        Assert-RkStandaloneImage $bootAreaFile $bootAreaSize $bootAreaSha
+        Assert-RkStandaloneImage $bootFile ([long]$Script:P1Sectors * 512) $bootSha
+    } elseif ((Get-RkConsoleMode $ConsoleDir) -eq "loader-only") {
+        if (-not $sums["card/loader-only/boot-empty.img"]) { throw "this release can't make a card without the console's original card." }
+        $bootFile = Join-Path $Release "card/loader-only/boot-empty.img.gz"; $bootSha = $sums["card/loader-only/boot-empty.img"]
+    } else {
+        $bootFile = Join-Path $ConsoleDir "boot.img"; $bootSha = Get-Sha $bootFile
+    }
+    if ($DiskNumber -ge 0) {
+        if ($Path -ne "\\.\PhysicalDrive$DiskNumber") { throw "The selected disk path does not match disk $DiskNumber. Refresh the card list." }
+        Initialize-RkTargetDisk -Number $DiskNumber -SizeBytes $bytes
+    }
+    Send-RkProgress "Opening the card for writing" 0
+    try { $fs = Open-Disk $Path $true }
+    catch { throw "Opening the card for writing: $($_.Exception.Message)" }
     try {
         # an old partition table must not survive half way: wipe both ends first
-        Write-Checked $fs 0 (New-Object byte[] (34 * 512))
-        Write-Checked $fs $gpt.BackAt (New-Object byte[] (33 * 512))
-        Write-Checked $fs $Script:BootAreaFirst ([IO.File]::ReadAllBytes((Join-Path $ConsoleDir "bootarea.bin")))
-        [void](Write-ImageChecked $fs $Script:P1Start (Join-Path $ConsoleDir "boot.img") (Get-Sha (Join-Path $ConsoleDir "boot.img")) ([long]$Script:P1Sectors * 512))
-        [void](Write-ImageChecked $fs $Script:P2Start (Join-Path $Release "card/system.img.gz") $sums["card/system.img"] ([long]$Script:P2Sectors * 512))
-        [void](Write-ImageChecked $fs $Script:P3Start (Join-Path $Release "card/data.img.gz") $sums["card/data.img"] ([long]$Script:MinDataSectors * 512))
-        Write-Checked $fs $gpt.BackAt $gpt.Back
-        Write-Checked $fs 0 $gpt.Front
+        Send-RkProgress "Clearing the old partition tables" 0
+        try {
+            Write-Checked $fs 0 (New-Object byte[] (34 * 512))
+            Write-Checked $fs $gpt.BackAt (New-Object byte[] (33 * 512))
+        } catch { throw "Clearing the old partition tables: $($_.Exception.Message)" }
+        if ($Standalone) {
+            [void](Write-ImageChecked $fs $Script:BootAreaFirst $bootAreaFile $bootAreaSha $bootAreaSize "the start-up loader")
+        } else {
+            Send-RkProgress "Writing the start-up loader" 0
+            try { Write-Checked $fs $Script:BootAreaFirst ([IO.File]::ReadAllBytes((Join-Path $ConsoleDir "bootarea.bin"))) }
+            catch { throw "Writing the start-up loader: $($_.Exception.Message)" }
+        }
+        [void](Write-ImageChecked $fs $Script:P1Start $bootFile $bootSha ([long]$Script:P1Sectors * 512) "the boot partition")
+        [void](Write-ImageChecked $fs $Script:P2Start (Join-Path $Release "card/system.img.gz") $sums["card/system.img"] ([long]$Script:P2Sectors * 512) "the system")
+        [void](Write-ImageChecked $fs $Script:P3Start (Join-Path $Release "card/data.img.gz") $sums["card/data.img"] ([long]$Script:MinDataSectors * 512) "the data area")
+        Send-RkProgress "Writing the partition table" 1
+        try {
+            Write-Checked $fs $gpt.BackAt $gpt.Back
+            Write-Checked $fs 0 $gpt.Front
+        } catch { throw "Writing the partition table: $($_.Exception.Message)" }
     } finally { $fs.Close() }
 }
 
@@ -306,23 +513,39 @@ function Write-RkNewCard([string]$Path, [long]$SizeBytes = -1, [string]$ConsoleD
 # (or a plain folder in the tests): nzeus\Image, nzeus\rk3326-r36s-v12.dtb, nzeus\VERSION,
 # and NZEUS's extlinux\extlinux.conf (the console's own one is kept once, as
 # extlinux.conf.arkos). Every file is checked against the release's SHA256SUMS.
-function Install-RkBootFiles([string]$Root, [string]$Release) {
+# -BootIni (a loader-only card, see Save-RkLoaderOnly): also puts the release's boot.ini
+# in the root. On an update, a boot.ini that NZEUS put there is replaced too (the
+# console's own boot.ini, if any, is never touched).
+function Install-RkBootFiles([string]$Root, [string]$Release, [switch]$BootIni) {
     $sums = Get-ReleaseSums $Release
     $files = @("nzeus/Image", "nzeus/rk3326-r36s-v12.dtb", "nzeus/VERSION", "extlinux/extlinux.conf")
     foreach ($f in $files) { if (-not $sums["card/boot/$f"]) { throw "the release has no card/boot/$f in SHA256SUMS." } }
+    # (source in the release -> place on the card, and its checksum)
+    $copy = @(foreach ($f in $files) { [pscustomobject]@{ From = "card/boot/$f"; To = $f; Sha = $sums["card/boot/$f"] } })
+    $iniOnCard = Join-Path $Root "boot.ini"
+    $ours = (Test-Path -LiteralPath $iniOnCard) -and ([IO.File]::ReadAllText($iniOnCard) -match '(?m)^# NZEUS Deck')
+    if ($BootIni -or $ours) {
+        if (-not $sums["card/loader-only/boot.ini"]) { throw "the release has no card/loader-only/boot.ini in SHA256SUMS." }
+        if ($BootIni -and (Test-Path -LiteralPath $iniOnCard) -and -not $ours) { throw "the boot partition already has a boot.ini that is not NZEUS's. Nothing was changed." }
+        $copy += [pscustomobject]@{ From = "card/loader-only/boot.ini"; To = "boot.ini"; Sha = $sums["card/loader-only/boot.ini"] }
+    }
     $stockConf = Join-Path $Root "extlinux/extlinux.conf"
     $keep = Join-Path $Root "extlinux/extlinux.conf.arkos"
     if ((Test-Path -LiteralPath $stockConf) -and -not (Test-Path -LiteralPath $keep)) { Copy-Item -LiteralPath $stockConf $keep }
-    foreach ($f in $files) {
-        $to = Join-Path $Root $f
-        New-Item -ItemType Directory -Force (Split-Path -Parent $to) | Out-Null
-        Copy-Item -LiteralPath (Join-Path $Release "card/boot/$f") ($to + ".new") -Force
-        if ((Get-Sha ($to + ".new")) -ne $sums["card/boot/$f"]) { Remove-Item -LiteralPath ($to + ".new"); throw "$f was not copied correctly. Try again." }
+    foreach ($c in $copy) {
+        $to = Join-Path $Root $c.To
+        $parent = Split-Path -Parent $to
+        # Windows PowerShell 5.1 rejects New-Item on an existing drive root.
+        if (-not (Test-Path -LiteralPath $parent -PathType Container)) {
+            New-Item -ItemType Directory -Force -Path $parent | Out-Null
+        }
+        Copy-Item -LiteralPath (Join-Path $Release $c.From) ($to + ".new") -Force
+        if ((Get-Sha ($to + ".new")) -ne $c.Sha) { Remove-Item -LiteralPath ($to + ".new"); throw "$($c.To) was not copied correctly. Try again." }
     }
     # only now replace the old ones (a cut-off copy leaves the old files working)
-    foreach ($f in $files) { Move-Item -LiteralPath ((Join-Path $Root $f) + ".new") (Join-Path $Root $f) -Force }
-    foreach ($f in $files) {
-        if ((Get-Sha (Join-Path $Root $f)) -ne $sums["card/boot/$f"]) { throw "$f differs after copying. Try again." }
+    foreach ($c in $copy) { Move-Item -LiteralPath ((Join-Path $Root $c.To) + ".new") (Join-Path $Root $c.To) -Force }
+    foreach ($c in $copy) {
+        if ((Get-Sha (Join-Path $Root $c.To)) -ne $c.Sha) { throw "$($c.To) differs after copying. Try again." }
     }
     return (Get-Content -LiteralPath (Join-Path $Root "nzeus/VERSION") -Raw).Trim()
 }
@@ -333,38 +556,97 @@ function Write-RkSystem([string]$Path, [string]$Release) {
     if ((Get-RkCardKind $Path) -ne "nzeus") { throw "this is not a card made by install-new-card.bat. Nothing was changed." }
     $sums = Get-ReleaseSums $Release
     $fs = Open-Disk $Path $true
-    try { [void](Write-ImageChecked $fs $Script:P2Start (Join-Path $Release "card/system.img.gz") $sums["card/system.img"] ([long]$Script:P2Sectors * 512)) }
+    try { [void](Write-ImageChecked $fs $Script:P2Start (Join-Path $Release "card/system.img.gz") $sums["card/system.img"] ([long]$Script:P2Sectors * 512) "the system") }
     finally { $fs.Close() }
 }
 
 # ---------------------------------------------------------------- Windows disks
 
-# Removable USB disks that could be SD cards (never the PC's own disks).
+# The ways a PC's OWN disks are connected (Windows' BusType names). A card can come as
+# "USB" (card reader), "SD"/"MMC" (a laptop's slot) or, with some laptop slot drivers,
+# "SCSI" or "Unknown": so the rule is "not one of the PC's own kinds", not a short list
+# of card kinds (a laptop's slot was missed that way). The system/boot disks are always
+# left out too (Get-RkCardDisks).
+$Script:PcDiskBuses = @("NVMe", "SATA", "ATA", "SAS", "RAID", "ATAPI", "SSA", "iSCSI", "Fibre Channel",
+    "Storage Spaces", "File Backed Virtual", "Microsoft Reserved")
+function Test-RkCardBus([string]$BusType) { return -not ($BusType -in $Script:PcDiskBuses) }
+
+# Disks that could be SD cards (never the PC's own disks).
+# (Tests only: NZ_RK_FAKE_DISKS = a JSON file listing card IMAGE files as disks:
+#  [{"Number":7,"FriendlyName":"..","BusType":"SD","Size":..,"Path":"C:\\x.img","BootRoot":"C:\\folder"}])
 function Get-RkCardDisks {
-    return @(Get-Disk | Where-Object { $_.BusType -eq "USB" -and -not $_.IsSystem -and -not $_.IsBoot -and $_.Size -gt 0 } |
+    if ($env:NZ_RK_FAKE_DISKS) {
+        # (PowerShell 5.1 hands a JSON list on as ONE object: unpack it with @() first)
+        $list = Get-Content -Raw -LiteralPath $env:NZ_RK_FAKE_DISKS | ConvertFrom-Json
+        return @(foreach ($x in @($list)) {
+            [pscustomobject]@{ Number = $x.Number; FriendlyName = $x.FriendlyName; SizeBytes = [long]$x.Size; BusType = $x.BusType
+                Path = $x.Path; BootRoot = $x.BootRoot; Kind = (Get-RkCardKind $x.Path) } })
+    }
+    return @(Get-Disk | Where-Object { (Test-RkCardBus ([string]$_.BusType)) -and -not $_.IsSystem -and -not $_.IsBoot -and $_.Size -gt 0 } |
         ForEach-Object { [pscustomobject]@{ Number = $_.Number; FriendlyName = $_.FriendlyName; SizeBytes = [long]$_.Size
+            BusType = [string]$_.BusType
             Path = "\\.\PhysicalDrive$($_.Number)"; Kind = (Get-RkCardKind "\\.\PhysicalDrive$($_.Number)") } })
 }
 
-# Where Windows mounted partition 1 of disk $Number (a "\\?\Volume{...}\" path), or "".
+# What a card is, for the lists: Role = "original" (the console's own card), "loader"
+# (another system that starts the console, e.g. ArkOS4Clone), "nzeus", or "none"; Text
+# says it in words. Only reads.
+function Get-RkCardRole([string]$Path) {
+    try {
+        $k = Get-RkCardKind $Path
+        if ($k -eq "original") { return [pscustomobject]@{ Role = "original"; Text = "the console's ORIGINAL card" } }
+        if ($k -eq "nzeus") { return [pscustomobject]@{ Role = "nzeus"; Text = "a card with NZEUS on it" } }
+        $why = Test-RkLoaderCard $Path
+        if ($why) { return [pscustomobject]@{ Role = "none"; Text = "not a console card: $why" } }
+        return [pscustomobject]@{ Role = "loader"; Text = "a card that starts the console (ArkOS or similar)" }
+    } catch { return [pscustomobject]@{ Role = "none"; Text = "could not be read: $($_.Exception.Message)" } }
+}
+
+# One line per disk Windows shows, and what the installer makes of it: printed when no
+# card was found, so a photo of the screen says why. $Disks: Get-Disk's objects (or, in
+# the tests, objects with the same names plus a Path). Only reads.
+function Get-RkDiskReport($Disks = $null) {
+    if ($null -eq $Disks) { $Disks = @(Get-Disk) }
+    foreach ($d in @($Disks)) {
+        $bus = [string]$d.BusType
+        $path = if ($d.PSObject.Properties["Path"]) { $d.Path } else { "\\.\PhysicalDrive$($d.Number)" }
+        $what = if ($d.IsSystem -or $d.IsBoot) { "the PC's own Windows disk: never used" }
+            elseif (-not (Test-RkCardBus $bus)) { "the PC's own disk: never used" }
+            elseif (-not ([long]$d.Size -gt 0)) { "empty (no card in it)" }
+            else { (Get-RkCardRole $path).Text }
+        "  disk {0}: {1}, {2}, {3:N1} GB: {4}" -f $d.Number, $d.FriendlyName, $(if ($bus) { $bus } else { "?" }), ([long]$d.Size / 1GB), $what
+    }
+}
+
 # Where Windows mounted partition 1 of disk $Number, as a drive ("E:\"), or "".
 # (A drive letter is given if Windows didn't: PowerShell 5.1 handles "\\?\Volume" paths badly.)
-function Get-RkBootRoot([int]$Number) {
+# Keep transient storage errors quiet while waiting. Give the caller the Windows error on failure.
+function Get-RkBootRoot([int]$Number, [ref]$MountError) {
+    $refreshErrors = @()
+    $mountErrors = @()
     for ($i = 0; $i -lt 30; $i++) {
-        Update-Disk -Number $Number -ErrorAction SilentlyContinue
-        $part = Get-Partition -DiskNumber $Number -PartitionNumber 1 -ErrorAction SilentlyContinue
+        Update-Disk -Number $Number -ErrorAction SilentlyContinue -ErrorVariable refreshErrors
+        $part = Get-Partition -DiskNumber $Number -PartitionNumber 1 -ErrorAction SilentlyContinue -ErrorVariable +mountErrors
         if ($part) {
             if (-not $part.DriveLetter -or $part.DriveLetter -eq [char]0) {
-                $part | Add-PartitionAccessPath -AssignDriveLetter -ErrorAction SilentlyContinue
-                $part = Get-Partition -DiskNumber $Number -PartitionNumber 1 -ErrorAction SilentlyContinue
+                $part | Add-PartitionAccessPath -AssignDriveLetter -ErrorAction SilentlyContinue -ErrorVariable +mountErrors
+                $part = Get-Partition -DiskNumber $Number -PartitionNumber 1 -ErrorAction SilentlyContinue -ErrorVariable +mountErrors
             }
-            $v = $part | Get-Volume -ErrorAction SilentlyContinue
-            if ($v -and $v.FileSystem -like "FAT*" -and $part.DriveLetter -and $part.DriveLetter -ne [char]0) { return "$($part.DriveLetter):\" }
+            if ($part -and $part.DriveLetter -and $part.DriveLetter -ne [char]0) {
+                $v = $part | Get-Volume -ErrorAction SilentlyContinue -ErrorVariable +mountErrors
+                if ($v -and $v.FileSystem -like "FAT*") { return "$($part.DriveLetter):\" }
+            }
         }
         Start-Sleep -Milliseconds 500
+    }
+    if ($MountError) {
+        if ($mountErrors) { $MountError.Value = $mountErrors[-1].Exception.Message }
+        elseif ($refreshErrors) { $MountError.Value = $refreshErrors[-1].Exception.Message }
     }
     return ""
 }
 
 Export-ModuleMember -Function Get-Crc32, Get-RkPartitions, Get-RkCardKind, New-RkGpt, Test-RkBootArea, Save-RkConsoleFiles,
-    Test-RkConsoleFiles, Get-ReleaseSums, Write-RkNewCard, Install-RkBootFiles, Write-RkSystem, Get-RkCardDisks, Get-RkBootRoot
+    Test-RkConsoleFiles, Get-RkConsoleMode, Test-RkLoaderCard, Save-RkLoaderOnly, Get-ReleaseSums, Test-RkStandaloneRelease, Write-RkNewCard,
+    Install-RkBootFiles, Write-RkSystem, Test-RkCardBus, Get-RkCardDisks, Get-RkCardRole, Get-RkDiskReport, Get-RkBootRoot,
+    Set-RkProgress, Send-RkProgress, Start-RkInstallLog, Write-RkInstallLog, Test-RkCardSize

@@ -1,18 +1,21 @@
 #!/bin/bash
-# PC test of usbnet-up.sh / usbnet-confirm.sh / usbnet-down.sh with the console's
-# EXACT boot BusyBox (taken from the gma-native-usbfix initramfs) under qemu-mipsel.
+# PC test of the Rockchip scripts using the small HiChip BusyBox as a portable
+# shell fixture under qemu-mipsel. This checks shell behaviour, not the RK kernel.
 # Only the boot applets are on PATH (each one runs the MIPS BusyBox), so a missing
 # applet ('[', rm, tr, timeout...) fails here just like on the console.
 # The kernel's configfs/sysfs are replaced by plain folders (NZ_* variables).
 # This proves the script logic only - NOT the real USB controller, Windows, or
 # that the kernel accepts the gadget. Needs: python3, qemu-mipsel. ~2 minutes.
-#   bash ports/r36s-hichip/usbnet/test-usbnet-pc.sh
+#   NZ_TEST_BUSYBOX=/path/to/mips-busybox bash ports/r36s-rk3326/usbnet/test-usbnet-pc.sh
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 QEMU=$(command -v qemu-mipsel)
 T=$(mktemp -d /tmp/nzeus-usbnet-test.XXXXXX)
 BB=$T/busybox-boot
-python3 - "$HERE/../display/bootlog/build-usbfix/initramfs.cpio.gz" "$BB" <<'EOF'
+if test -n "${NZ_TEST_BUSYBOX:-}"; then
+    cp "$NZ_TEST_BUSYBOX" "$BB" || exit 2
+else
+python3 - "$HERE/../../r36s-hichip/display/bootlog/build-usbfix/initramfs.cpio.gz" "$BB" <<'EOF' || exit 2
 import gzip, sys
 d = gzip.decompress(open(sys.argv[1], 'rb').read()); pos = 0
 while True:
@@ -23,6 +26,7 @@ while True:
         open(sys.argv[2], 'wb').write(data); break
     assert name != 'TRAILER!!!', 'no bin/busybox in the initramfs'
 EOF
+fi
 chmod 755 "$BB"
 mkdir -p "$T/bin"
 # the boot applets, exactly (see ports/r36s-hichip/display/STATUS.md)
@@ -32,7 +36,7 @@ done
 chmod 755 "$T/bin/"*
 printf '#!/bin/sh\necho "$*" >> %s/ip.log\n' "$T" > "$T/bin/fakeip"; chmod 755 "$T/bin/fakeip"
 test -e "$T/bin/[" && echo "NOTE: this BusyBox has '['"
-export QEMU_UNAME=7.2.0-rc5-nzeus-gma-native-net+
+export QEMU_UNAME=7.2.0-nzeus-rk3326
 S=$T/scripts; mkdir -p "$S"; cp "$HERE"/usbnet-*.sh "$S/"
 F=$T/fake
 pass=0; fail=0

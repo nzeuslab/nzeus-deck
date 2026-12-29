@@ -87,6 +87,92 @@ class Helpers(unittest.TestCase):
             else:
                 subprocess.run(["dash", "-n", str(path)], check=True)
 
+    def test_rk_wifi_prompt_requires_confirmed_devices_and_an_unplugged_pc(self):
+        role = self.root / "roles/ff300000.usb-role-switch/role"
+        cable = self.root / "udc/port/state"
+        state = self.root / "host/state"
+        marker = self.root / "data/wifi/ask-devices"
+        for folder in (role.parent, cable.parent, state.parent):
+            folder.mkdir(parents=True)
+        role.write_text("device\n")
+        conf = self.root / "console.conf"
+        conf.write_text("usb_role_switch = ff300000.usb-role-switch\n")
+        env = dict(self.env, NZ_USBHOST_LIB=str(self.deckbin), NZ_CONSOLE_CONF=str(conf),
+                   NZ_ROLEDIR=str(self.root / "roles"), NZ_UDCDIR=str(self.root / "udc"),
+                   NZ_SYSNET=str(self.root / "net"), NZ_USBDEV=str(self.root / "usb"),
+                   NZ_USBHOST_STATE=str(state.parent), NZ_DECK_DIR=str(self.root / "data"),
+                   NZ_SWITCH_WAIT="1")
+        script = self.deckbin / "nzeus-usbmode.sh"
+        shutil.copyfile(HELPERS / script.name, script)
+        (self.deckbin / "usb-host-trial.sh").write_text(
+            f'echo host > "{role}"\necho host-1 > "{state}"\necho USBHOST_TRIAL_STARTED\n')
+        confirm = self.deckbin / "usb-host-confirm.sh"
+        confirm.write_text("exit 1\n")
+        (self.deckbin / "usb-host-off.sh").write_text(
+            f'echo device > "{role}"\necho device > "{state}"\necho USBHOST_OFF\n')
+        for name in ("wifi-auto.sh", "wifi-join.sh"):
+            (self.deckbin / name).write_text("exit 0\n")
+
+        def switch(mode):
+            return subprocess.run(["dash", str(script), mode], text=True, env=env,
+                                  capture_output=True, timeout=5)
+
+        for status in ("configured", "suspended", "powered", "unknown"):
+            cable.write_text(status + "\n")
+            self.assertIn("ERROR: unplug", switch("host").stdout)
+            self.assertEqual(role.read_text().strip(), "device")
+            self.assertFalse(marker.exists())
+        cable.write_text("not attached\n")
+        self.assertNotEqual(switch("host").returncode, 0)
+        self.assertFalse(marker.exists())
+        role.write_text("device\n")
+        confirm.write_text("exit 0\n")
+        self.assertEqual(switch("host").returncode, 0)
+        self.assertTrue(marker.exists())
+        self.assertEqual(switch("pc").returncode, 0)
+        self.assertFalse(marker.exists())
+
+    def test_wifi_autojoin_switches_driver_cd_before_waiting_for_interface(self):
+        # The USB dongle starts as a CD drive. It has no wlan0 until switched.
+        role = self.root / "roles/ff300000.usb-role-switch/role"
+        dongle = self.root / "usb/1-1"
+        net = self.root / "net"
+        commands = self.root / "wifi-commands"
+        for folder in (role.parent, dongle, net, commands):
+            folder.mkdir(parents=True)
+        role.write_text("host\n")
+        (dongle / "idVendor").write_text("0bda\n")
+        (dongle / "idProduct").write_text("1a2b\n")
+        console = self.root / "console.conf"
+        console.write_text("usb_role_switch = ff300000.usb-role-switch\n")
+        events = self.root / "wifi-events"
+
+        programs = {
+            commands / "sleep": "exit 0",
+            commands / "ip": 'echo "ip $*" >> "$WIFI_EVENTS"',
+            commands / "nz-cdeject": 'echo eject >> "$WIFI_EVENTS"\nmkdir "$NZ_SYSNET/wlan0"',
+            self.deckbin / "wifi-join.sh":
+                'echo "join $1" >> "$WIFI_EVENTS"\nif test "$1" = status; then echo state=NOT_RUNNING; fi',
+            self.deckbin / "nzeus-net-up.sh": 'echo net-up >> "$WIFI_EVENTS"',
+        }
+        for path, script in programs.items():
+            path.write_text("#!/bin/sh\n" + script + "\n")
+            path.chmod(0o755)
+        for name in ("wifi-auto.sh", "wifi-on.sh"):
+            shutil.copyfile(HELPERS / name, self.deckbin / name)
+
+        env = dict(os.environ, PATH=f"{commands}:{os.environ['PATH']}", WIFI_EVENTS=str(events),
+                   NZ_CONSOLE_CONF=str(console), NZ_ROLEDIR=str(role.parent.parent),
+                   NZ_SYSNET=str(net), NZ_USBDEV=str(dongle.parent),
+                   NZ_CDEJECT=str(commands / "nz-cdeject"), NZ_DECK_DIR=str(self.root / "deck"),
+                   NZ_OWNER_WIFI=str(self.root / "absent-owner-network"))
+        result = subprocess.run(["dash", str(self.deckbin / "wifi-auto.sh")],
+                                env=env, capture_output=True, text=True, timeout=8)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(events.exists(), result.stdout + result.stderr)
+        self.assertEqual(events.read_text().splitlines(),
+                         ["eject", "ip link set wlan0 up", "join status", "join auto", "net-up"])
+
     def test_install_and_rollback_preserve_originals(self):
         (self.deckbin / "python").write_text("old helper")
         self.manifest({"nzeus-modern": ELF + b"new", "deck-bin/python": b"new helper",

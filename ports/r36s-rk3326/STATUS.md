@@ -1,7 +1,6 @@
 # Status: R36S (RK3326) port
 
-Updated 2026-12-01. **Release: v1.0-beta.5-rk3326** (its own download, next to the
-HiChip one).
+**[NZEUS Deck 1.0 Beta 6](https://github.com/nzeuslab/nzeus-deck/releases/tag/v1.0-beta.6)** includes the combined Windows installer and a separate RK3326 ZIP. The hardware results below are from earlier builds. The final Beta 6 packages have been checked on a PC and still need testing on the handheld.
 
 Tested on an **XRetro Engine XRE3326W**: Rockchip RK3326, board marked
 **R36S-V12** (dated 2023-08-18), power chip RK817, 1 GB RAM. Linux 7.2 + Debian 12
@@ -36,13 +35,19 @@ board's marking before installing.
 - **Headphone sound**: jack detection works; sound through headphones not tried.
 - The battery level reads high until the battery has been charged full once.
 
+## Blank-card test build
+
+The local RK3326 test ZIP for board R36S-V12 includes its own U-Boot loader. On Windows, extract the ZIP, insert only the spare microSD (16 GB or more), then run `install-new-card.bat`. Choose **Start**, select the spare, type **ERASE**, and select **Write NZEUS**. Once **Done** appears, eject the card and boot it from TF1 / OS. Cancel any Windows format prompt.
+
+The installer also has a **Use a working card instead** option for the original-card and ArkOS4Clone paths. The packaged-loader path requires a first cold-boot test on the R36S-V12 before release.
+
 ## Install
 
 You need a Windows PC, the console's **original SD card** (only read, never
 changed) and a **spare microSD card of 16 GB or more** (erased).
 
-1. Download and unzip `NZEUS-Deck-v1.0-beta.5-rk3326-R36S-RK3326.zip`.
-2. Double-click **install-new-card.bat** (Windows asks once for administrator rights).
+1. Download and extract `NZEUS-Deck-Setup-v1.0-beta.6-Windows.zip` or `NZEUS-Deck-v1.0-beta.6-R36S-RK3326.zip`.
+2. Open **NZEUS Deck Setup.exe**, choose **Rockchip RK3326**, then **Fresh install on a spare card**. If you downloaded the separate Rockchip ZIP, run **install-new-card.bat**.
 3. Put the console's **original** card in the card reader when asked. The installer
    copies the console's own start-up files off it (only reading), then asks you to
    take it out. Keep it safe: it is your way back to the console's own system.
@@ -51,6 +56,26 @@ changed) and a **spare microSD card of 16 GB or more** (erased).
 5. Put the new card in the console's OS slot (TF1) and switch it on. The first start
    takes a little longer (it makes the data area fill the card).
 
-Updating later: **install.bat** with the NZEUS card in the reader. Your files stay.
+For an update, back up your saves, insert the existing NZEUS card and choose **Update existing NZEUS card**. The separate ZIP uses **install.bat** for updates.
 
 Back to the console's own system: put the original card back in.
+
+Good to know:
+
+- A USB card reader and a laptop's own card slot both work.
+- When a card goes in, Windows may say **"You need to format the disk"**: click
+  **Cancel**. Those parts of the card are Linux, which Windows can't read. Formatting
+  would erase them.
+
+### Original card lost, or written over? (test)
+
+If the console's original card is gone but you have a card that starts the console
+with another system made for these clones, such as **ArkOS4Clone**
+(github.com/lcdyk0517/arkos4clone), the installer can borrow that card's start-up
+loader instead. It only reads that card. In step 3 put that card in. The installer says
+it is not the original and asks you to tick **I understand** (in the text window: type
+**YES**). The new card then gets an empty boot
+partition and a `boot.ini` that starts NZEUS.
+
+This has been checked on a PC, **not yet on a console**. If the new card doesn't start,
+take a photo of the screen and put your other card back: it was not changed.

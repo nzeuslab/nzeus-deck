@@ -1,5 +1,5 @@
-# The list of NZEUS GUI source files, shared by build_nzeus_modern.sh (the
-# console program), build_nzeus_gui.sh (the PC tests) and
+# The list of NZEUS GUI source files, shared by scripts/build_nzeus_modern.sh (the
+# console program), scripts/build_nzeus_gui.sh (the PC tests) and
 # tools/gui/test_nzeus_gui_mutations.sh (add every new .c file here).
 # UI_FILES:      the screens and built-in apps (the PC preview uses only these)
 # CONSOLE_FILES: the console glue around them (libretro core, USB mouse/keyboard)
@@ -25,7 +25,7 @@ THIRD_FILES="vterm/src/encoding.c vterm/src/keyboard.c vterm/src/mouse.c vterm/s
 THIRD_FILES="$THIRD_FILES libmad/bit.c libmad/fixed.c libmad/frame.c libmad/huffman.c libmad/layer12.c
              libmad/layer3.c libmad/stream.c libmad/synth.c libmad/timer.c"
 # the USB-C port: Devices / PC connection (USB network + serial), Settings > USB
-UI_FILES="$UI_FILES usbmode.c"
+UI_FILES="$UI_FILES usbmode.c topbar.c"
 # Arabic text on labels (WhatsApp, list rows) and the WhatsApp app (talks to the PC's bridge)
 UI_FILES="$UI_FILES artext.c app_whatsapp.c"
 # NZEUS's own menus in English or Arabic (Settings > Appearance > Language): the words table

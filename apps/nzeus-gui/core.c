@@ -18,10 +18,12 @@
 #include "lvgl.h"
 #include "display.h"
 #include "home.h"
+#include "topbar.h"
 #include "nzeus_tick.h"
 #include "ui.h"
 #include "usbkbd.h"
 #include "usbmouse.h"
+#include "usbmode.h"
 #include "hw.h"
 #include "settings.h"
 #include "audio.h"
@@ -252,6 +254,23 @@ static void brightness_when_ready(void)
     brightness_wait = -1;
 }
 
+/* Turbo mode's rocket (and, once, the message after a fall back to Normal). The tool is asked
+ * every 10 s: it only reads a few registers. green = the second CPU is ready, red = it is not. */
+#define TURBO_LOOK_EVERY 10
+static void turbo_status(time_t now)
+{
+    static time_t next;
+    static int first = 1;
+    if (now < next) return;
+    next = now + TURBO_LOOK_EVERY;
+    if (!hw_turbo_supported()) { ui_set_turbo(-1); return; }
+    if (first) {
+        first = 0;
+        if (hw_turbo_reverted()) ui_toast("Turbo mode was turned off: the console did not start in it.");
+    }
+    ui_set_turbo(hw_turbo_active() ? (hw_turbo_avp() == 1 ? 1 : 0) : -1);
+}
+
 static void update_status(void)
 {
     static time_t last;
@@ -259,8 +278,10 @@ static void update_status(void)
     if (now == last) return;                         /* once per second is enough */
     last = now;
     brightness_when_ready();
-    char clock[8];
-    strftime(clock, sizeof clock, "%H:%M", localtime(&now));
+    turbo_status(now);
+    char clock[16];
+    topbar_format_time(clock, sizeof clock, now);
+    ui_set_usb(topbar_usb() && hw_usb_pc_connected());
     ui_set_status(clock, battery_now(now), wifi_is_up());
 }
 
@@ -334,6 +355,7 @@ void retro_init(void)
     usbmouse_init(NZ_W, NZ_H);
     usbkbd_init();
     update_status();
+    usbmode_offer_wifi();
 }
 
 void retro_deinit(void)
@@ -351,6 +373,7 @@ void retro_run(void)
 {
     if (input_poll_cb) input_poll_cb();
     if (!quit_requested) { handle_keys(); handle_mouse(); handle_keyboard(); }
+    usbmode_poll_startup();
     update_status();
     battery_off_check();                             /* "Battery empty": switch off when it's time */
     hw_clock_keep(nzeus_tick_ms());                  /* saves the time once a minute */

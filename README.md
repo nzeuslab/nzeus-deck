@@ -4,12 +4,12 @@ Turn a cheap R36S handheld into a pocket Linux computer. NZEUS Deck runs Linux 7
 
 ## Which console do you have?
 
-**Check the marking on the board first.** Each console has its own download:
+**Check the marking on the board first.** [Beta 6 Windows Setup](https://github.com/nzeuslab/nzeus-deck/releases/download/v1.0-beta.6/NZEUS-Deck-Setup-v1.0-beta.6-Windows.zip) supports both boards. Extract the full ZIP and run `NZEUS Deck Setup.exe`. Select the board below. You can also use the separate downloads with the linked guides.
 
 | Printed on the board | Chip | Download | Install guide |
 |---|---|---|---|
-| **HC16E3100V20** (R36S V2.7 clone) | HiChip E3100 (MIPS) | [**Latest release**](https://github.com/nzeuslab/nzeus-deck/releases/latest) | [INSTALL.md](INSTALL.md) |
-| **R36S-V12** (e.g. XRetro Engine XRE3326W) | Rockchip RK3326 (64-bit ARM) | [**v1.0-beta.5-rk3326**](https://github.com/nzeuslab/nzeus-deck/releases/tag/v1.0-beta.5-rk3326) | [RK3326 guide](ports/r36s-rk3326/STATUS.md#install) |
+| **HC16E3100V20** (R36S V2.7 clone) | HiChip E3100 (MIPS) | [HiChip ZIP](https://github.com/nzeuslab/nzeus-deck/releases/download/v1.0-beta.6/NZEUS-Deck-v1.0-beta.6.zip) | [INSTALL.md](INSTALL.md) |
+| **R36S-V12** (e.g. XRetro Engine XRE3326W) | Rockchip RK3326 (64-bit ARM) | [Rockchip ZIP](https://github.com/nzeuslab/nzeus-deck/releases/download/v1.0-beta.6/NZEUS-Deck-v1.0-beta.6-R36S-RK3326.zip) | [RK3326 guide](ports/r36s-rk3326/STATUS.md#install) |
 
 The older V2.6 clone is unsupported, and other Rockchip R36S boards have not been tried. On the RK3326, Wi-Fi (RTL8821CU dongle) and the App Store work; Retro Games is not ready for it yet: [what works there](ports/r36s-rk3326/STATUS.md).
 
@@ -23,7 +23,7 @@ For the RK3326, follow the [RK3326 guide](ports/r36s-rk3326/STATUS.md#install) i
 
 Use a **spare SD card (8 GB or larger)**. **The installer erases the spare card**, so back it up first if it contains anything you want to keep.
 
-1. Download and unzip NZEUS Deck. Run **install-new-card.bat**.
+1. Extract the HiChip ZIP and run **install-new-card.bat**. In the combined installer, select **HiChip E3100** and **Fresh install on a spare card**.
 2. Insert the console’s original card when asked. The installer reads its board file and leaves the original card as it was.
 3. Swap in the spare card when asked and follow the erase prompt. Put the finished card in the console and turn it on.
 
@@ -107,10 +107,21 @@ Each console has its own catalog, checked on a PC build: **9,900+ entries** for 
 
 ## Credits
 
+### Beta 6 contributions by [@hedgeg0d](https://github.com/hedgeg0d)
+
+| Pull request | What he built |
+| --- | --- |
+| [#12 · HiChip display timing](https://github.com/nzeuslab/nzeus-deck/pull/12) | Synchronized Deck and the 2D graphics engine with the screen refresh to reduce tearing. |
+| [#13 · HiChip Turbo Mode](https://github.com/nzeuslab/nzeus-deck/pull/13) | Added the kernel and startup support for Normal and Turbo modes, the Power menu switch and the Turbo status icon. |
+| [#14 · Customizable top bar](https://github.com/nzeuslab/nzeus-deck/pull/14) | Added a live preview, a graphical battery indicator and controls for choosing and rearranging the items on the bar. |
+| [#15 · Build tools](https://github.com/nzeuslab/nzeus-deck/pull/15) | Organized the build scripts behind one command, `nzeus-build`, and prepared the build tools for future R36XX support. |
+
+Thank you to **hedgeg0d** for this work and for his earlier contributions to Retro Games and its emulators, the HiChip 2D graphics driver, the power menu, USB resume and the App Store. [See all his pull requests](https://github.com/nzeuslab/nzeus-deck/pulls?q=is%3Apr+author%3Ahedgeg0d).
+
+### Project credits
+
 - **Siarhei Volkau** (sf3k-hacking, linux-hichip): the HiChip HC16xx Linux work
   this port builds on
-- **hedgeg0d**: Retro Games and its emulators, the 2D graphics engine driver, the power
-  menu and other contributions
 - **Papirus icon theme** (GPL-3.0): most of the Flat icon pack
 - **ozkaoz** (r36sx-hclinux): early HiChip console research
 - Third-party code and fonts: [THIRD_PARTY.md](THIRD_PARTY.md)
